@@ -15,6 +15,8 @@ import {
   getToolNameById,
 } from "./extension-config";
 
+const AUDIT_LOG_MESSAGE_CLASSES = "p-5 text-center text-neutral-500 italic";
+
 const secretDisplay = document.getElementById(
   "secret-display"
 ) as HTMLDivElement;
@@ -62,14 +64,14 @@ async function loadSecret() {
     } else {
       secretDisplay.textContent =
         "No secret found. Please reinstall the extension.";
-      secretDisplay.style.color = "red";
+      secretDisplay.dataset.error = "";
       copyButton.disabled = true;
     }
   } catch (error) {
     console.error("Error loading secret:", error);
     secretDisplay.textContent =
       "Error loading secret. Please check console for details.";
-    secretDisplay.style.color = "red";
+    secretDisplay.dataset.error = "";
     copyButton.disabled = true;
   }
 }
@@ -102,10 +104,10 @@ async function copyToClipboard(event: MouseEvent) {
   } catch (error) {
     console.error("Error copying to clipboard:", error);
     statusElement.textContent = "Failed to copy to clipboard";
-    statusElement.style.color = "red";
+    statusElement.dataset.error = "";
     setTimeout(() => {
       statusElement.textContent = "";
-      statusElement.style.color = "";
+      delete statusElement.dataset.error;
     }, 3000);
   }
 }
@@ -124,33 +126,38 @@ async function createToolSettingsUI() {
     const isEnabled = toolSettings[tool.id] !== false; // Default to true if not set
 
     const toolRow = document.createElement("div");
-    toolRow.className = "tool-row";
+    toolRow.className =
+      "flex items-center justify-between border-b border-neutral-200 py-2.5 last:border-b-0";
 
     const labelContainer = document.createElement("div");
-    labelContainer.className = "tool-label-container";
+    labelContainer.className = "flex-1 pr-5";
 
     const toolName = document.createElement("div");
-    toolName.className = "tool-name";
+    toolName.className = "mb-1 font-bold";
     toolName.textContent = tool.name;
 
     const toolDescription = document.createElement("div");
-    toolDescription.className = "tool-description";
+    toolDescription.className = "text-sm text-neutral-600";
     toolDescription.textContent = tool.description;
 
     labelContainer.appendChild(toolName);
     labelContainer.appendChild(toolDescription);
 
     const toggleContainer = document.createElement("label");
-    toggleContainer.className = "toggle-switch";
+    toggleContainer.className = "relative inline-block h-6 w-12.5";
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
+    checkbox.className = "peer sr-only";
     checkbox.checked = isEnabled;
     checkbox.dataset.toolId = tool.id;
     checkbox.addEventListener("change", handleToolToggle);
 
     const slider = document.createElement("span");
-    slider.className = "slider";
+    slider.className =
+      "absolute inset-0 cursor-pointer rounded-full bg-neutral-300 transition-colors duration-400 " +
+      "before:absolute before:bottom-1 before:left-1 before:size-4 before:rounded-full before:bg-white before:transition-transform before:duration-400 " +
+      "peer-checked:bg-blue-500 peer-checked:before:translate-x-6.5 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-300";
 
     toggleContainer.appendChild(checkbox);
     toggleContainer.appendChild(slider);
@@ -198,10 +205,10 @@ async function loadDomainLists() {
     console.error("Error loading domain lists:", error);
     domainStatusElement.textContent =
       "Error loading domain lists. Please check console for details.";
-    domainStatusElement.style.color = "red";
+    domainStatusElement.dataset.error = "";
     setTimeout(() => {
       domainStatusElement.textContent = "";
-      domainStatusElement.style.color = "";
+      delete domainStatusElement.dataset.error;
     }, 3000);
   }
 }
@@ -229,18 +236,17 @@ async function saveDomainLists(event: MouseEvent) {
 
     // Show success message
     domainStatusElement.textContent = "Domain deny list saved successfully!";
-    domainStatusElement.style.color = "#4caf50";
+    delete domainStatusElement.dataset.error;
     setTimeout(() => {
       domainStatusElement.textContent = "";
-      domainStatusElement.style.color = "";
     }, 3000);
   } catch (error) {
     console.error("Error saving domain lists:", error);
     domainStatusElement.textContent = "Failed to save domain lists";
-    domainStatusElement.style.color = "red";
+    domainStatusElement.dataset.error = "";
     setTimeout(() => {
       domainStatusElement.textContent = "";
-      domainStatusElement.style.color = "";
+      delete domainStatusElement.dataset.error;
     }, 3000);
   }
 }
@@ -256,10 +262,10 @@ async function loadPorts() {
     console.error("Error loading ports:", error);
     portsStatusElement.textContent =
       "Error loading ports. Please check console for details.";
-    portsStatusElement.style.color = "red";
+    portsStatusElement.dataset.error = "";
     setTimeout(() => {
       portsStatusElement.textContent = "";
-      portsStatusElement.style.color = "";
+      delete portsStatusElement.dataset.error;
     }, 3000);
   }
 }
@@ -308,10 +314,10 @@ async function savePorts(event: MouseEvent) {
     console.error("Error saving ports:", error);
     portsStatusElement.textContent =
       error instanceof Error ? error.message : "Failed to save ports";
-    portsStatusElement.style.color = "red";
+    portsStatusElement.dataset.error = "";
     setTimeout(() => {
       portsStatusElement.textContent = "";
-      portsStatusElement.style.color = "";
+      delete portsStatusElement.dataset.error;
     }, 3000);
   }
 }
@@ -329,7 +335,7 @@ async function loadAuditLog() {
     if (auditLog.length === 0) {
       // Show empty state
       const emptyDiv = document.createElement("div");
-      emptyDiv.className = "audit-log-empty";
+      emptyDiv.className = AUDIT_LOG_MESSAGE_CLASSES;
       emptyDiv.textContent = "No tool usage recorded yet.";
       auditLogContainer.appendChild(emptyDiv);
       return;
@@ -337,7 +343,7 @@ async function loadAuditLog() {
 
     // Create table
     const table = document.createElement("table");
-    table.className = "audit-log-table";
+    table.className = "mt-2.5 w-full text-left text-sm";
 
     // Create header
     const thead = document.createElement("thead");
@@ -346,6 +352,8 @@ async function loadAuditLog() {
     const headers = ["Tool", "Timestamp", "Domain"];
     headers.forEach((headerText) => {
       const th = document.createElement("th");
+      th.className =
+        "border-b border-neutral-200 bg-neutral-100 px-3 py-2 text-neutral-800";
       th.textContent = headerText;
       headerRow.appendChild(th);
     });
@@ -358,6 +366,8 @@ async function loadAuditLog() {
 
     auditLog.forEach((entry) => {
       const row = document.createElement("tr");
+      row.className =
+        "text-neutral-600 *:border-b *:border-neutral-200 *:px-3 *:py-2";
 
       // Tool name
       const toolCell = document.createElement("td");
@@ -366,14 +376,14 @@ async function loadAuditLog() {
 
       // Timestamp
       const timestampCell = document.createElement("td");
-      timestampCell.className = "audit-log-timestamp";
+      timestampCell.className = "text-xs whitespace-nowrap";
       const date = new Date(entry.timestamp);
       timestampCell.textContent = date.toLocaleString();
       row.appendChild(timestampCell);
 
       // URL Domain
       const urlCell = document.createElement("td");
-      urlCell.className = "audit-log-url";
+      urlCell.className = "max-w-50 truncate font-mono text-xs";
       if (entry.url) {
         // Show only the domain part of the URL
         try {
@@ -395,8 +405,7 @@ async function loadAuditLog() {
     auditLogContainer.appendChild(table);
   } catch (error) {
     console.error("Error loading audit log:", error);
-    auditLogContainer.innerHTML =
-      '<div class="audit-log-empty">Error loading audit log. Please check console for details.</div>';
+    auditLogContainer.innerHTML = `<div class="${AUDIT_LOG_MESSAGE_CLASSES}">Error loading audit log. Please check console for details.</div>`;
   }
 }
 
@@ -416,18 +425,17 @@ async function handleClearAuditLog(event: MouseEvent) {
 
     // Show success message
     auditLogStatusElement.textContent = "Audit log cleared successfully!";
-    auditLogStatusElement.style.color = "#4caf50";
+    delete auditLogStatusElement.dataset.error;
     setTimeout(() => {
       auditLogStatusElement.textContent = "";
-      auditLogStatusElement.style.color = "";
     }, 3000);
   } catch (error) {
     console.error("Error clearing audit log:", error);
     auditLogStatusElement.textContent = "Failed to clear audit log";
-    auditLogStatusElement.style.color = "red";
+    auditLogStatusElement.dataset.error = "";
     setTimeout(() => {
       auditLogStatusElement.textContent = "";
-      auditLogStatusElement.style.color = "";
+      delete auditLogStatusElement.dataset.error;
     }, 3000);
   }
 }

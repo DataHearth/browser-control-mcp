@@ -1,0 +1,45 @@
+@import "tailwindcss" source(none);
+@source "./options.html";
+@source "./options.ts";
+
+/* State classes toggled by options.ts. */
+@custom-variant collapsed (&.collapsed);
+@custom-variant modal-open (&.modal-open);
+
+@layer base {
+  p {
+    @apply my-4;
+  }
+}
+
+@layer components {
+  .section-container {
+    @apply mt-5 rounded-sm border border-neutral-300 bg-white p-4;
+  }
+
+  /* The caret path is relative to the built file, dist/options.css. */
+  .section-container > h2 {
+    @apply mt-3 mb-2 flex cursor-pointer items-center justify-between text-2xl font-bold text-neutral-800;
+    @apply after:size-4 after:bg-[url(../assets/caret.svg)] after:bg-contain after:bg-no-repeat collapsed:after:rotate-180;
+  }
+
+  .section-content {
+    @apply max-h-500 overflow-hidden transition-[max-height,opacity] duration-300 collapsed:max-h-0 collapsed:opacity-0;
+  }
+
+  .btn {
+    @apply inline-block cursor-pointer rounded-sm border border-transparent px-4 py-2 text-sm;
+  }
+
+  .btn-primary {
+    @apply bg-blue-500 text-white hover:bg-blue-600;
+  }
+
+  .btn-secondary {
+    @apply border-neutral-300 bg-neutral-100 text-neutral-800 hover:bg-neutral-200;
+  }
+
+  .status {
+    @apply mt-2.5 h-5 text-sm text-green-600 data-error:text-red-600;
+  }
+}

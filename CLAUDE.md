@@ -45,7 +45,7 @@ cd firefox-extension && npx tsc --noEmit  # esbuild does not check types, so the
 ### Format
 
 ```bash
-nix fmt           # treefmt: Biome (TS/JS/JSON), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt
+nix fmt           # treefmt: Biome (TS/JS/JSON/CSS), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt
 nix flake check   # Fails when a file is not formatted
 ```
 
@@ -97,6 +97,7 @@ The extension generates a random secret key that must be configured in the MCP s
 ### Development Notes
 
 - Uses esbuild for extension bundling
+- The options page is styled with Tailwind CSS v4: utilities in `options.html` and `options.ts`, shared components in `options.css`, built to `dist/options.css` by `npm run build`. No inline styles; `options.ts` marks errors with `data-error`
 - TypeScript throughout with shared interfaces
 - Jest for testing (extension only)
 - Nx for monorepo management
