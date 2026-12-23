@@ -114,17 +114,18 @@
       </div>
 
       <div class="section-container">
-        <h2>WebSocket Ports</h2>
+        <h2>Extra WebSocket Ports</h2>
         <div class="section-content">
           <p>
-            Configure the WebSocket ports for MCP server connections
-            (comma-separated list). Note: Changing this value will reload the
+            MCP servers on ports 8089 to 8098 are found automatically. Only list
+            the ports of servers configured to use another one
+            (comma-separated). Note: Changing this value will reload the
             extension.
           </p>
           <input
             type="text"
             id="ports-input"
-            placeholder="8089, 8090, 8091"
+            placeholder="8889, 9000"
             class="w-full rounded-sm border border-neutral-300 p-2 font-mono text-sm"
           />
           <button class="btn btn-primary mt-2.5" id="save-ports">

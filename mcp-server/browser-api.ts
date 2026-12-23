@@ -9,10 +9,12 @@ import type {
   ExtensionError,
   ScreenshotExtensionMessage,
 } from "@browser-control-mcp/common";
-import { isPortInUse } from "./util";
 import * as crypto from "crypto";
+import { once } from "events";
 
-const WS_DEFAULT_PORT = 8089;
+// The extension looks for servers on these ports: keep equal to WS_PORT_RANGE in
+// firefox-extension/extension-config.ts.
+const WS_PORT_RANGE = Array.from({ length: 10 }, (_, i) => 8089 + i);
 const EXTENSION_RESPONSE_TIMEOUT_MS = 1000;
 // Capturing may foreground the tab, wait for it to paint, encode the image and transfer a
 // payload orders of magnitude larger than the other responses.
@@ -37,19 +39,13 @@ export class BrowserAPI {
   > = new Map();
 
   async init() {
-    const { secret, port } = readConfig();
+    const { secret, ports } = readConfig();
     if (!secret) {
       throw new Error(
         "EXTENSION_SECRET env var missing. See the extension's options page."
       );
     }
     this.sharedSecret = secret;
-
-    if (await isPortInUse(port)) {
-      throw new Error(
-        `Configured port ${port} is already in use. Please configure a different port.`
-      );
-    }
 
     // Bind explicitly to both loopback addresses so Firefox connects regardless of how
     // it resolves "localhost". On Linux, getaddrinfo("localhost") often returns ::1
@@ -61,41 +57,69 @@ export class BrowserAPI {
       ? ["0.0.0.0"]
       : ["127.0.0.1", "::1"];
 
+    for (const port of ports) {
+      if (await this.listen(hosts, port)) {
+        return;
+      }
+    }
+    throw new Error(
+      ports.length === 1
+        ? `Configured port ${ports[0]} is already in use. Please configure a different port.`
+        : `Every port from ${ports[0]} to ${ports.at(-1)} is already in use. Please configure a port.`
+    );
+  }
+
+  // Resolves with false when the port is taken on any of the hosts. Binding is the
+  // check itself: servers that start together would all find the same port free.
+  private async listen(hosts: string[], port: number): Promise<boolean> {
     for (const host of hosts) {
       const wsServer = new WebSocket.Server({ host, port });
-
-      console.error(`Starting WebSocket server on ${host}:${port}`);
-      wsServer.on("connection", async (connection) => {
-        this.ws = connection;
-
-        console.error("WebSocket connection established on port", port);
-
-        this.ws.on("message", (message) => {
-          const decoded = JSON.parse(message.toString());
-          if (isErrorMessage(decoded)) {
-            this.handleExtensionError(decoded);
-            return;
-          }
-          const signature = this.createSignature(
-            JSON.stringify(decoded.payload)
-          );
-          if (signature !== decoded.signature) {
-            console.error("Invalid message signature");
-            return;
-          }
-          this.handleDecodedExtensionMessage(decoded.payload);
-        });
-      });
+      wsServer.on("connection", (connection) =>
+        this.handleConnection(connection, port)
+      );
+      try {
+        await once(wsServer, "listening");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+          this.close();
+          return false;
+        }
+        // Such as ::1 on a machine without IPv6
+        console.error(`WebSocket server error on ${host}:${port}:`, error);
+        continue;
+      }
       wsServer.on("error", (error) => {
         console.error(`WebSocket server error on ${host}:${port}:`, error);
       });
-
+      console.error(`Started WebSocket server on ${host}:${port}`);
       this.wsServers.push(wsServer);
     }
+    return this.wsServers.length > 0;
+  }
+
+  private handleConnection(connection: WebSocket, port: number) {
+    this.ws = connection;
+
+    console.error("WebSocket connection established on port", port);
+
+    this.ws.on("message", (message) => {
+      const decoded = JSON.parse(message.toString());
+      if (isErrorMessage(decoded)) {
+        this.handleExtensionError(decoded);
+        return;
+      }
+      const signature = this.createSignature(JSON.stringify(decoded.payload));
+      if (signature !== decoded.signature) {
+        console.error("Invalid message signature");
+        return;
+      }
+      this.handleDecodedExtensionMessage(decoded.payload);
+    });
   }
 
   close() {
     for (const wsServer of this.wsServers) {
+      wsServer.clients.forEach((client) => client.terminate());
       wsServer.close();
     }
     this.wsServers = [];
@@ -283,9 +307,9 @@ export class BrowserAPI {
 function readConfig() {
   return {
     secret: process.env.EXTENSION_SECRET,
-    port: process.env.EXTENSION_PORT
-      ? parseInt(process.env.EXTENSION_PORT, 10)
-      : WS_DEFAULT_PORT,
+    ports: process.env.EXTENSION_PORT
+      ? [parseInt(process.env.EXTENSION_PORT, 10)]
+      : WS_PORT_RANGE,
   };
 }
 

@@ -6,6 +6,26 @@ import type {
 import { getMessageSignature } from "./auth";
 
 const RECONNECT_INTERVAL = 2000; // 2 seconds
+// A server that answers but refuses the WebSocket is some other program using the port
+const OTHER_SERVER_RETRY_DELAY = 30000; // 30 seconds
+
+/**
+ * Checks if a server answers on a local port. Most ports have none, and Firefox
+ * delays new WebSockets after failed ones: finding a server would take longer.
+ */
+async function isServerListening(port: number): Promise<boolean> {
+  try {
+    await fetch(`http://localhost:${port}/`, {
+      mode: "no-cors", // The extension has no host permission: any answer will do
+      cache: "no-store",
+      credentials: "omit",
+      signal: AbortSignal.timeout(RECONNECT_INTERVAL),
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export class WebsocketClient {
   private socket: WebSocket | null = null;
@@ -13,6 +33,8 @@ export class WebsocketClient {
   private readonly secret: string;
   private reconnectTimer: number | null = null;
   private connectionAttempts: number = 0;
+  private probing: boolean = false;
+  private retryAt: number = 0;
   private messageCallback: ((data: ServerMessageRequest) => void) | null = null;
 
   constructor(port: number, secret: string) {
@@ -21,18 +43,57 @@ export class WebsocketClient {
   }
 
   public connect(): void {
+    this.connectIfServerFound();
+    this.reconnectTimer ??= window.setInterval(
+      () => this.connectIfServerFound(),
+      RECONNECT_INTERVAL
+    );
+  }
+
+  private async connectIfServerFound(): Promise<void> {
+    if (this.socket?.readyState === WebSocket.CONNECTING) {
+      this.connectionAttempts++;
+
+      if (this.connectionAttempts > 2) {
+        // Avoid long retry backoff periods by resetting the connection
+        this.socket.close();
+      }
+    }
+
+    if (
+      this.probing ||
+      Date.now() < this.retryAt ||
+      (this.socket && this.socket.readyState !== WebSocket.CLOSED)
+    ) {
+      return;
+    }
+
+    this.probing = true;
+    const found = await isServerListening(this.port);
+    this.probing = false;
+
+    if (found && this.reconnectTimer !== null) {
+      this.openSocket();
+    }
+  }
+
+  private openSocket(): void {
     console.log("Connecting to WebSocket server at port", this.port);
 
+    let opened = false;
+    this.connectionAttempts = 0;
     this.socket = new WebSocket(`ws://localhost:${this.port}`);
 
     this.socket.addEventListener("open", () => {
       console.log("Connected to WebSocket server at port", this.port);
-      this.connectionAttempts = 0;
+      opened = true;
     });
 
     this.socket.addEventListener("close", () => {
       console.log("WebSocket connection closed event at port", this.port);
-      this.connectionAttempts = 0;
+      if (!opened) {
+        this.retryAt = Date.now() + OTHER_SERVER_RETRY_DELAY;
+      }
     });
 
     this.socket.addEventListener("error", (event) => {
@@ -62,34 +123,12 @@ export class WebsocketClient {
         console.error("Failed to parse message:", error);
       }
     });
-
-    // Start reconnection timer if not already running
-    if (this.reconnectTimer === null) {
-      this.startReconnectTimer();
-    }
   }
 
   public addMessageListener(
     callback: (data: ServerMessageRequest) => void
   ): void {
     this.messageCallback = callback;
-  }
-
-  private startReconnectTimer(): void {
-    this.reconnectTimer = window.setInterval(() => {
-      if (this.socket && this.socket.readyState === WebSocket.CONNECTING) {
-        this.connectionAttempts++;
-
-        if (this.connectionAttempts > 2) {
-          // Avoid long retry backoff periods by resetting the connection
-          this.socket.close();
-        }
-      }
-
-      if (!this.socket || this.socket.readyState === WebSocket.CLOSED) {
-        this.connect();
-      }
-    }, RECONNECT_INTERVAL);
   }
 
   public async sendResourceToServer(resource: ExtensionMessage): Promise<void> {

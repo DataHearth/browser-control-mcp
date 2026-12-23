@@ -40,8 +40,8 @@
     "port": {
       "type": "string",
       "title": "Extension Port",
-      "description": "The port that the MCP server will use to communicate with the Firefox extension (default is 8089)",
-      "default": "8089",
+      "description": "Leave empty to use the first free port from 8089 to 8098, which the Firefox extension finds on its own. Any other port must be added on the extension settings page.",
+      "default": "",
       "required": false
     }
   },

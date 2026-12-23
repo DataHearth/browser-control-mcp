@@ -1,6 +1,11 @@
 import { WebsocketClient } from "./client";
 import { MessageHandler } from "./message-handler";
-import { getConfig, generateSecret } from "./extension-config";
+import {
+  WS_PORT_RANGE,
+  generateSecret,
+  getConfig,
+  getExtraPorts,
+} from "./extension-config";
 import {
   grantCaptureConsent,
   revokeCaptureConsent,
@@ -65,19 +70,14 @@ async function initExtension() {
 }
 
 initExtension()
-  .then((config) => {
+  .then(async (config) => {
     const secret = config.secret;
 
     if (!secret) {
       console.error("Secret not found in storage - reinstall extension");
       return;
     }
-    const portList = config.ports;
-    if (portList.length === 0) {
-      console.error("No ports configured in extension config");
-      return;
-    }
-    for (const port of portList) {
+    for (const port of [...WS_PORT_RANGE, ...(await getExtraPorts())]) {
       initClient(port, secret);
     }
     initCaptureConsentTracking();

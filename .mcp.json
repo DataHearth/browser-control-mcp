@@ -5,10 +5,7 @@
       "args": [
         "--env-file=${CLAUDE_PROJECT_DIR:-.}/.env",
         "${CLAUDE_PROJECT_DIR:-.}/mcp-server/dist/server.js"
-      ],
-      "env": {
-        "EXTENSION_PORT": "8889"
-      }
+      ]
     }
   }
 }

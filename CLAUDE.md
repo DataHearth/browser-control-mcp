@@ -63,7 +63,7 @@ cd mcp-server && npm start
 
 ### Use the MCP server from Claude Code
 
-`.mcp.json` runs the built `mcp-server` as `firefox`. It needs `EXTENSION_SECRET=<key from the extension's options page>` in `.env` (gitignored, never read it), and port 8889 added to the ports of that page: 8089 is left to Claude Desktop.
+`.mcp.json` runs the built `mcp-server` as `firefox`. It needs `EXTENSION_SECRET=<key from the extension's options page>` in `.env` (gitignored, never read it).
 
 ### Package DXT
 
@@ -96,7 +96,11 @@ This is a monorepo with three main components:
 
 ### Authentication
 
-The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`. The extension connects to the server on port 8089 (configurable via `EXTENSION_PORT`).
+The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`.
+
+### Ports
+
+A server takes the first free port of `WS_PORT_RANGE` (8089 to 8098), and the extension connects to every server it finds there, so several clients share the browser. The range is declared twice, in `mcp-server/browser-api.ts` and `firefox-extension/extension-config.ts`: `common` only holds types, the server cannot import values from it. `EXTENSION_PORT` forces a single port; outside the range, it must also be listed on the options page.
 
 ### Development Notes
 

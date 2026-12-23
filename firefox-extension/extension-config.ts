@@ -4,7 +4,9 @@
 
 import { ServerMessageRequest } from "@browser-control-mcp/common/server-messages";
 
-const DEFAULT_WS_PORT = 8089;
+// MCP servers take the first free one: keep equal to WS_PORT_RANGE in
+// mcp-server/browser-api.ts.
+export const WS_PORT_RANGE = Array.from({ length: 10 }, (_, i) => 8089 + i);
 const AUDIT_LOG_SIZE_LIMIT = 100; // Maximum number of audit log entries to keep
 
 // Define all available tools with their IDs and descriptions
@@ -119,7 +121,7 @@ export async function getConfig(): Promise<ExtensionConfig> {
   }
 
   if (!config.ports) {
-    config.ports = [DEFAULT_WS_PORT];
+    config.ports = [];
   }
 
   return config;
@@ -260,20 +262,20 @@ export async function isDomainInDenyList(url: string): Promise<boolean> {
 }
 
 /**
- * Gets the WebSocket ports list
+ * Gets the WebSocket ports to look for MCP servers on, beyond WS_PORT_RANGE
  * @returns A Promise that resolves with the ports list
  */
-export async function getPorts(): Promise<number[]> {
+export async function getExtraPorts(): Promise<number[]> {
   const config = await getConfig();
-  return config.ports || [DEFAULT_WS_PORT];
+  return config.ports.filter((port) => !WS_PORT_RANGE.includes(port));
 }
 
 /**
- * Sets the WebSocket ports list
+ * Sets the extra WebSocket ports list
  * @param ports Array of port numbers
  * @returns A Promise that resolves when the setting is saved
  */
-export async function setPorts(ports: number[]): Promise<void> {
+export async function setExtraPorts(ports: number[]): Promise<void> {
   const config = await getConfig();
   config.ports = ports;
   await saveConfig(config);

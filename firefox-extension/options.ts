@@ -8,8 +8,8 @@ import {
   setToolEnabled,
   getDomainDenyList,
   setDomainDenyList,
-  getPorts,
-  setPorts,
+  getExtraPorts,
+  setExtraPorts,
   getAuditLog,
   clearAuditLog,
   getToolNameById,
@@ -260,7 +260,7 @@ async function saveDomainLists(event: MouseEvent) {
  */
 async function loadPorts() {
   try {
-    const ports = await getPorts();
+    const ports = await getExtraPorts();
     portsInput.value = ports.join(", ");
   } catch (error) {
     console.error("Error loading ports:", error);
@@ -304,13 +304,8 @@ async function savePorts(event: MouseEvent) {
       ports.push(port);
     }
 
-    // Ensure at least one port is provided
-    if (ports.length === 0) {
-      throw new Error("At least one port must be specified.");
-    }
-
     // Save to storage
-    await setPorts(ports);
+    await setExtraPorts(ports);
 
     // Reload the extension:
     browser.runtime.reload();

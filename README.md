@@ -93,8 +93,7 @@ After installing the browser extension, add the following configuration to your 
       "command": "node",
       "args": ["/path/to/repo/mcp-server/dist/server.js"],
       "env": {
-        "EXTENSION_SECRET": "<secret_on_firefox_extension_options_page>",
-        "EXTENSION_PORT": "8089"
+        "EXTENSION_SECRET": "<secret_on_firefox_extension_options_page>"
       }
     }
   }
@@ -103,7 +102,7 @@ After installing the browser extension, add the following configuration to your 
 
 Replace `/path/to/repo` with the correct path.
 
-Set the EXTENSION_SECRET to the value shown on the extension's preferences page in Firefox (you can access it at `about:addons`). You can also set the EXTENSION_PORT environment variable to specify the port that the MCP server will use to communicate with the extension (default is 8089).
+Set the EXTENSION_SECRET to the value shown on the extension's preferences page in Firefox (you can access it at `about:addons`). The MCP server uses the first free port from 8089 to 8098 to communicate with the extension, which finds it on its own: up to ten MCP clients can share the browser. To force a port, set the EXTENSION_PORT environment variable. If it is outside that range, add it on the preferences page as well.
 
 It might take a few seconds for the MCP server to connect to the extension.
 
