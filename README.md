@@ -55,9 +55,9 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 
 ### Option 1: Install the Firefox and Claude Desktop extensions
 
-The Firefox extension / add-on is [available on addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/browser-control-mcp/). You can also download and open the latest pre-built version from this GitHub repository: [browser-control-mcp-1.5.0.xpi](https://github.com/eyalzh/browser-control-mcp/releases/download/v1.5.0/browser-control-1.5.0.xpi). Complete the installation based on the instructions in the "Manage extension" page, which will open automatically after installation.
+Download and open the latest build of this fork's Firefox extension / add-on, signed by Mozilla: [browser-control-mcp-edge.xpi](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.xpi). It needs Firefox 140 or later and updates itself. The original add-on is [available on addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/browser-control-mcp/). Complete the installation based on the instructions in the "Manage extension" page, which will open automatically after installation.
 
-The add-on's "Manage extension" page will include a link to the Claude Desktop DXT file. You can also download it here: [mcp-server-v1.5.2.dxt](https://github.com/eyalzh/browser-control-mcp/releases/download/v1.5.2/mcp-server-v1.5.2.dxt). After downloading the file, open it or drag it into Claude Desktop's settings window. Make sure to enable the DXT extension after installing it. This will only work with the latest versions of Claude Desktop. If you wish to install the MCP server locally, see the MCP configuration below.
+The add-on's "Manage extension" page will include a link to the Claude Desktop DXT file. You can also download it here: [browser-control-mcp-edge.dxt](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.dxt), always the latest build. After downloading the file, open it or drag it into Claude Desktop's settings window. Make sure to enable the DXT extension after installing it. This will only work with the latest versions of Claude Desktop. If you wish to install the MCP server locally, see the MCP configuration below.
 
 ### Option 2: Build from code
 

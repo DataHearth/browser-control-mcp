@@ -14,6 +14,12 @@ import {
   clearAuditLog,
   getToolNameById,
 } from "./extension-config";
+import { getDxtUrl } from "./dxt-link";
+
+const dxtLink = document.getElementById("dxt-link") as HTMLAnchorElement;
+dxtLink.href = getDxtUrl(
+  browser.runtime.getManifest().browser_specific_settings?.gecko?.update_url
+);
 
 const secretDisplay = document.getElementById(
   "secret-display"
