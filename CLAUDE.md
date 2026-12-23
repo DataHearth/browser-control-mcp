@@ -106,7 +106,13 @@ The extension generates a random secret key that must be configured in the MCP s
 
 ### CI
 
-`.github/workflows/ci.yaml` checks every push and pull request with plain Node.js and Biome (version from the `$schema` of `biome.json`, to keep equal to the flake's). Nix only runs `nix flake check`, when the flake or a file that only treefmt covers changed. On `main`, it then replaces what changed in the single `edge` pre-release and moves the `edge` tag. The MCP server is packed as `browser-control-mcp-edge.dxt`. The extension is signed by Mozilla (unlisted channel, secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`) and published as `browser-control-mcp-edge.xpi` with `updates.json`. Installed copies update from `updates.json`, so the add-on ID in `manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
+- `build.yaml` (reusable) checks the code with plain Node.js and Biome (version from the `$schema` of `biome.json`, to keep equal to the flake's), then packs the extension and the MCP server's DXT. With `sign`, Mozilla signs the extension (unlisted channel, secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`)
+- `ci.yaml` runs it on every push and pull request. On `main`, it replaces what changed in the single `edge` pre-release and moves the `edge` tag. Nix only runs `nix flake check`, when the flake or a file that only treefmt covers changed
+- `release.yml` runs it on a `v1.2.3` tag and publishes both packages in one standard release
+
+Installed extensions update from the `updates.json` of their own channel, so the add-on ID in `firefox-extension/manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
+
+To release, set the version in the three `package.json`, both `manifest.json` and `mcp-server/server.ts`, land it on `main`, then push the tag on that commit. It must be higher than the last one: edge builds are numbered `<version>.<run>`, above `<version>`.
 
 ### Claude Code hooks
 

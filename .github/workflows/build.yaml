@@ -1,0 +1,187 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Build
+
+# Checks the code and packs both halves: the Firefox extension and the MCP
+# server's DXT. ci.yaml calls it for edge, release.yml for a version tag.
+#
+# Artifacts: `server` holds the DXT; `extension`, with `sign`, holds the signed
+# package and the update manifest Firefox polls.
+on:
+  workflow_call:
+    inputs:
+      channel:
+        description: "`edge` or `release`: what the packages are named and where they update from"
+        type: string
+        required: true
+      sign:
+        description: Submit the extension to Mozilla
+        type: boolean
+        required: true
+    secrets:
+      WEB_EXT_API_KEY:
+        required: false
+      WEB_EXT_API_SECRET:
+        required: false
+
+permissions: {}
+
+env:
+  PACKAGE: ${{ inputs.channel == 'edge' && 'browser-control-mcp-edge' || 'browser-control-mcp' }}
+  # What installed copies poll: the edge pre-release, or whichever standard
+  # release is the latest.
+  UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/${{ inputs.channel == 'edge' && 'download/edge' || 'latest/download' }}/updates.json
+  DOWNLOAD_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/${{ inputs.channel == 'edge' && 'edge' || github.ref_name }}
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      - name: Read the Biome version
+        id: biome
+        run: echo "version=$(jq -r '."$schema"' biome.json | cut -d/ -f5)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Biome
+        uses: biomejs/setup-biome@4c91541eaada48f67d7dbd7833600ce162b68f51 # v2.7.1
+        with:
+          version: ${{ steps.biome.outputs.version }}
+
+      - name: Check the formatting
+        run: biome format .
+
+      # Package by package: the root only adds nx, which has nothing to
+      # orchestrate here.
+      - name: Install dependencies
+        run: |
+          npm ci --prefix mcp-server
+          npm ci --prefix firefox-extension
+
+      - name: Type-check
+        run: |
+          (cd mcp-server && npx tsc --noEmit)
+          (cd firefox-extension && npx tsc --noEmit)
+
+      - name: Test
+        run: npm test --prefix firefox-extension
+
+      - name: Build
+        run: |
+          npm run build --prefix mcp-server
+          npm run build --prefix firefox-extension
+
+      # Mozilla signs a version once and Firefox updates to a higher one only,
+      # hence the run number as a fourth component. The DXT's version is semver.
+      - name: Number the edge build
+        if: inputs.channel == 'edge'
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          extension=$(jq --arg run "$RUN_NUMBER" '.version += "." + $run' firefox-extension/manifest.json)
+          server=$(jq --arg run "$RUN_NUMBER" '.version += "-edge." + $run' mcp-server/manifest.json)
+          printf '%s\n' "$extension" > firefox-extension/manifest.json
+          printf '%s\n' "$server" > mcp-server/manifest.json
+
+      # update_url is set here so that a build from source follows no channel.
+      - name: Package the extension
+        run: |
+          cd firefox-extension
+          manifest=$(jq --arg url "$UPDATE_URL" '.browser_specific_settings.gecko.update_url = $url' manifest.json)
+          printf '%s\n' "$manifest" > manifest.json
+          npx web-ext lint --self-hosted
+          npx web-ext build --filename extension.zip
+
+      # The DXT ships node_modules as it stands.
+      - name: Package the MCP server
+        run: |
+          cd mcp-server
+          npm prune --omit=dev
+          npm run pack-dxt
+          mv mcp-server.dxt "$PACKAGE.dxt"
+
+      - name: Upload the DXT
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server
+          path: mcp-server/${{ env.PACKAGE }}.dxt
+          if-no-files-found: error
+
+      - name: Upload the unsigned extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-extension
+          path: firefox-extension/web-ext-artifacts/extension.zip
+          if-no-files-found: error
+
+  # Its own job: re-running a failed publication must not submit the same
+  # version again, which Mozilla refuses.
+  sign:
+    needs: package
+    if: inputs.sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      # web-ext at the locked version, and no install script beside the keys.
+      - name: Install web-ext
+        run: npm ci --prefix firefox-extension --ignore-scripts
+
+      - name: Download the unsigned extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-extension
+          path: ${{ runner.temp }}/package
+
+      # Mozilla wants the sources of bundled code with every version.
+      - name: Sign the extension
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: |
+          set -euo pipefail
+          unzip -q "$RUNNER_TEMP/package/extension.zip" -d "$RUNNER_TEMP/extension"
+          git archive --format=zip --output "$RUNNER_TEMP/source.zip" HEAD
+          firefox-extension/node_modules/.bin/web-ext sign --channel unlisted --source-dir "$RUNNER_TEMP/extension" \
+            --artifacts-dir "$RUNNER_TEMP/signed" --upload-source-code "$RUNNER_TEMP/source.zip"
+
+      - name: Write the update manifest
+        run: |
+          set -euo pipefail
+          mkdir signed
+          mv "$RUNNER_TEMP"/signed/*.xpi "signed/$PACKAGE.xpi"
+          hash=$(sha256sum "signed/$PACKAGE.xpi" | cut -d ' ' -f 1)
+          jq --arg link "$DOWNLOAD_URL/$PACKAGE.xpi" --arg hash "sha256:$hash" \
+            '{addons: {(.browser_specific_settings.gecko.id): {updates: [{version, update_link: $link, update_hash: $hash}]}}}' \
+            "$RUNNER_TEMP/extension/manifest.json" > signed/updates.json
+          cat signed/updates.json
+
+      - name: Upload the signed extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension
+          path: signed
+          if-no-files-found: error

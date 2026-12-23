@@ -1,41 +1,85 @@
-name: Build and Release MCP Server as DXT
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Release
 
+# A tag v1.2.3 makes a GitHub release carrying both halves: the Firefox
+# extension, signed by Mozilla, and the MCP server's DXT. The release appears
+# once both are ready: releases/latest is what installed copies update from.
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*.*.*"]
+
+permissions: {}
 
 jobs:
-  build-and-upload:
+  # Before Mozilla sees the version, which it accepts only once.
+  version:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify the tag matches every declared version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          status=0
+          for file in {.,mcp-server,firefox-extension}/package.json {mcp-server,firefox-extension}/manifest.json; do
+            declared=$(jq -r .version "$file")
+            if [ "$declared" != "$version" ]; then
+              echo "::error file=$file::tag $GITHUB_REF_NAME wants $version, but $file says $declared"
+              status=1
+            fi
+          done
+          if ! grep -qF "version: \"$version\"" mcp-server/server.ts; then
+            echo "::error file=mcp-server/server.ts::tag $GITHUB_REF_NAME wants $version, but server.ts says otherwise"
+            status=1
+          fi
+          exit "$status"
+
+  build:
+    needs: version
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yaml
+    with:
+      channel: release
+      sign: true
+    secrets:
+      WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+      WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+
+  publish:
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Download the DXT
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          node-version: 22
-          cache: "npm"
+          name: server
+          path: dist
 
-      - name: Install root dependencies
-        run: npm install
+      - name: Download the signed extension
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+          path: dist
 
-      - name: Install MCP server dependencies
-        run: npm install --prefix mcp-server
-
-      - name: Build MCP server package
-        run: cd mcp-server && npm run build && npm prune --omit=dev && npm run pack-dxt
-
-      # No version in the name: the extension's options page links to
-      # releases/latest/download/browser-control-mcp.dxt.
-      - name: Name the package
-        run: mv mcp-server/mcp-server.dxt browser-control-mcp.dxt
-
-      - name: Upload package to release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" browser-control-mcp.dxt --clobber
+      # The release exists already when the tag was made from GitHub's own
+      # release page.
+      - name: Publish the release
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes \
+              --title "Browser Control MCP $GITHUB_REF_NAME"
+          fi

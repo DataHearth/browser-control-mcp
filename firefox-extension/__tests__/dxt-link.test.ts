@@ -9,7 +9,7 @@ describe("getDxtUrl", () => {
     );
   });
 
-  it.each([undefined, "https://example.com/updates.json"])(
+  it.each([undefined, `${RELEASES}/latest/download/updates.json`])(
     "should link any other build to the latest release (update_url: %s)",
     (updateUrl) => {
       expect(getDxtUrl(updateUrl)).toBe(

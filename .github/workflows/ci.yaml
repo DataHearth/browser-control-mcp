@@ -20,7 +20,10 @@ concurrency:
 permissions: {}
 
 jobs:
-  check:
+  # Each signature is a submission to Mozilla and an update for whoever runs
+  # edge: a push that leaves the extension alone makes neither. `nix` is the
+  # flake and the files only its treefmt check covers.
+  changes:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -35,9 +38,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # Each signature is a submission to Mozilla and an update for whoever
-      # runs edge: a push that leaves the extension alone makes neither. `nix`
-      # is the flake and the files only its treefmt check covers.
       - name: Detect changed sections
         id: filter
         if: github.event_name != 'workflow_dispatch'
@@ -47,11 +47,13 @@ jobs:
           predicate-quantifier: some-with-excludes
           filters: |
             extension:
+              - '.github/workflows/build.yaml'
               - '.github/workflows/ci.yaml'
               - 'common/**'
               - 'firefox-extension/**'
               - '!firefox-extension/__tests__/**'
             server:
+              - '.github/workflows/build.yaml'
               - '.github/workflows/ci.yaml'
               - 'common/**'
               - 'mcp-server/**'
@@ -62,91 +64,22 @@ jobs:
               - '**/*.{html,md,sh,yaml,yml}'
               - 'Dockerfile'
 
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: "*/package-lock.json"
-
-      - name: Read the Biome version
-        id: biome
-        run: echo "version=$(jq -r '."$schema"' biome.json | cut -d/ -f5)" >> "$GITHUB_OUTPUT"
-
-      - name: Set up Biome
-        uses: biomejs/setup-biome@4c91541eaada48f67d7dbd7833600ce162b68f51 # v2.7.1
-        with:
-          version: ${{ steps.biome.outputs.version }}
-
-      - name: Check the formatting
-        run: biome format .
-
-      # Package by package: the root only adds nx, which has nothing to
-      # orchestrate here.
-      - name: Install dependencies
-        run: |
-          npm ci --prefix mcp-server
-          npm ci --prefix firefox-extension
-
-      - name: Type-check
-        run: |
-          (cd mcp-server && npx tsc --noEmit)
-          (cd firefox-extension && npx tsc --noEmit)
-
-      - name: Test
-        run: npm test --prefix firefox-extension
-
-      - name: Build
-        run: npm run build --prefix firefox-extension
-
-      # Mozilla signs a version once and Firefox updates to a higher one only,
-      # hence the run number as a fourth component. update_url is set here so
-      # that no other build follows edge.
-      - name: Package the extension
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
-          UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/edge/updates.json
-        run: |
-          cd firefox-extension
-          manifest=$(jq --arg run "$RUN_NUMBER" --arg url "$UPDATE_URL" \
-            '.version += "." + $run | .browser_specific_settings.gecko.update_url = $url' manifest.json)
-          printf '%s\n' "$manifest" > manifest.json
-          npx web-ext lint --self-hosted
-          npx web-ext build --filename extension.zip
-
-      # Last, as it drops the development dependencies from mcp-server: the DXT
-      # ships node_modules as it stands. The version is semver there.
-      - name: Package the MCP server
-        env:
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          cd mcp-server
-          npm run build
-          npm prune --omit=dev
-          manifest=$(jq --arg run "$RUN_NUMBER" '.version += "-edge." + $run' manifest.json)
-          printf '%s\n' "$manifest" > manifest.json
-          npm run pack-dxt
-          mv mcp-server.dxt browser-control-mcp-edge.dxt
-
-      - name: Upload the DXT
-        if: github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: edge-server
-          path: mcp-server/browser-control-mcp-edge.dxt
-          if-no-files-found: error
-
-      - name: Upload the unsigned extension
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: extension
-          path: firefox-extension/web-ext-artifacts/extension.zip
-          if-no-files-found: error
+  build:
+    needs: changes
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build.yaml
+    with:
+      channel: edge
+      sign: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.changes.outputs.extension == 'true' }}
+    secrets:
+      WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+      WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
 
   # The flake evaluates, and every file is formatted as `nix fmt` would.
   nix:
-    needs: check
-    if: needs.check.outputs.nix == 'true'
+    needs: changes
+    if: needs.changes.outputs.nix == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -162,75 +95,13 @@ jobs:
       - name: nix flake check
         run: nix flake check --print-build-logs
 
-  # Its own job: re-running a failed publication must not submit the same
-  # version again, which Mozilla refuses.
-  sign:
-    needs: check
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.outputs.extension == 'true'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: "*/package-lock.json"
-
-      # web-ext at the locked version, and no install script beside the keys.
-      - name: Install web-ext
-        run: npm ci --prefix firefox-extension --ignore-scripts
-
-      - name: Download the package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: extension
-          path: ${{ runner.temp }}/package
-
-      # Mozilla wants the sources of bundled code with every version.
-      - name: Sign the extension
-        env:
-          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
-          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
-        run: |
-          set -euo pipefail
-          unzip -q "$RUNNER_TEMP/package/extension.zip" -d "$RUNNER_TEMP/extension"
-          git archive --format=zip --output "$RUNNER_TEMP/source.zip" HEAD
-          firefox-extension/node_modules/.bin/web-ext sign --channel unlisted --source-dir "$RUNNER_TEMP/extension" \
-            --artifacts-dir "$RUNNER_TEMP/signed" --upload-source-code "$RUNNER_TEMP/source.zip"
-
-      - name: Write the update manifest
-        env:
-          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/edge
-        run: |
-          set -euo pipefail
-          mkdir edge
-          mv "$RUNNER_TEMP"/signed/*.xpi edge/browser-control-mcp-edge.xpi
-          hash=$(sha256sum edge/browser-control-mcp-edge.xpi | cut -d ' ' -f 1)
-          jq --arg link "$RELEASE_URL/browser-control-mcp-edge.xpi" --arg hash "sha256:$hash" \
-            '{addons: {(.browser_specific_settings.gecko.id): {updates: [{version, update_link: $link, update_hash: $hash}]}}}' \
-            "$RUNNER_TEMP/extension/manifest.json" > edge/updates.json
-          cat edge/updates.json
-
-      - name: Upload the signed package
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: edge-extension
-          path: edge
-          if-no-files-found: error
-
-  # A skipped `sign` is a push that left the extension alone.
   edge:
-    needs: [check, sign]
+    needs: [changes, build]
+    # `sign` is skipped inside `build` when only the server changed, and a
+    # skipped ancestor would skip this job too without a status function.
     if: >-
       !cancelled() && !failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-      && (needs.check.outputs.extension == 'true' || needs.check.outputs.server == 'true')
+      && (needs.changes.outputs.extension == 'true' || needs.changes.outputs.server == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -238,11 +109,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Download the packages
+      - name: Download the DXT
+        if: needs.changes.outputs.server == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: edge-*
-          merge-multiple: true
+          name: server
+          path: edge
+
+      - name: Download the signed extension
+        if: needs.changes.outputs.extension == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
           path: edge
 
       # updates.json goes last: it announces the hash of the package before it.
