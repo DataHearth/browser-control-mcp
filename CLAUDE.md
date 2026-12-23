@@ -61,6 +61,10 @@ cd firefox-extension && npm run build && npx web-ext run
 cd mcp-server && npm start
 ```
 
+### Use the MCP server from Claude Code
+
+`.mcp.json` runs the built `mcp-server` as `firefox`. It needs `EXTENSION_SECRET=<key from the extension's options page>` in `.env` (gitignored, never read it), and port 8889 added to the ports of that page: 8089 is left to Claude Desktop.
+
 ### Package DXT
 
 ```bash
