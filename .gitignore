@@ -55,3 +55,13 @@ dist
 web-ext-artifacts/
 
 .DS_Store
+
+# Nix / direnv
+.direnv
+/result
+
+# Claude Code
+/.claude/settings.local.json
+/.claude/scheduled_tasks.lock
+/.superpowers/
+/docs/superpowers/

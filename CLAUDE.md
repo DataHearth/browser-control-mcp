@@ -4,6 +4,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
+The toolchain (Node.js, `web-ext`, `typescript-language-server`, `nixfmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
+
 ### Installation
 ```bash
 npm install  # Install all dependencies (includes subproject dependencies)
@@ -26,6 +28,18 @@ cd firefox-extension && npm run build
 ### Test
 ```bash
 cd firefox-extension && npm test
+cd firefox-extension && npx jest -t "capture-screenshot"  # Tests matching a name
+```
+
+### Type-check
+```bash
+cd mcp-server && npx tsc --noEmit
+cd firefox-extension && npx tsc --noEmit  # esbuild does not check types, so the build passes without this
+```
+
+### Try the extension in Firefox
+```bash
+cd firefox-extension && npm run build && web-ext run
 ```
 
 ### Start MCP Server
@@ -53,14 +67,14 @@ This is a monorepo with three main components:
 
 ### Key Files
 - `mcp-server/server.ts`: Main MCP server with tool definitions
-- `mcp-server/browser-api.ts`: WebSocket client for extension communication
+- `mcp-server/browser-api.ts`: WebSocket server the extension connects to
 - `firefox-extension/background.ts`: Extension background script
 - `firefox-extension/message-handler.ts`: Handles server messages and executes browser actions
 - `common/server-messages.ts`: Messages sent from server to extension
 - `common/extension-messages.ts`: Messages sent from extension to server
 
 ### Authentication
-The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`. The server connects to the extension on port 8089 (configurable via `EXTENSION_PORT`).
+The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`. The extension connects to the server on port 8089 (configurable via `EXTENSION_PORT`).
 
 ### Development Notes
 - Uses esbuild for extension bundling
@@ -68,3 +82,9 @@ The extension generates a random secret key that must be configured in the MCP s
 - Jest for testing (extension only)
 - Nx for monorepo management
 - Extension requires user consent for accessing webpage content by default
+- `origin` is a fork of `upstream` (`eyalzh/browser-control-mcp`). Upstream uses no formatter: do not reformat existing TypeScript, it makes syncing conflict
+
+### Claude Code hooks
+`.claude/settings.json` wires two hooks on `Edit`/`Write`:
+- `pre-edit.sh` blocks edits to `dist/`, `node_modules/` and lockfiles
+- `post-edit.sh` type-checks the touched package (both packages for `common/`) and runs `nixfmt` on Nix files. It needs `npm install` to have been run in the checkout
