@@ -71,6 +71,7 @@
           };
 
           devshells.default.packages = with pkgs; [
+            go-task
             nodejs
             typescript-language-server
             nixfmt

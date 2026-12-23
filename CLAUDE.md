@@ -4,72 +4,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-The toolchain (Node.js, `typescript-language-server`, Biome, `treefmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
+The Taskfile holds every command; `task` lists them. The toolchain (`task`, Node.js, `typescript-language-server`, Biome, `treefmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
 
-### Installation
-
-```bash
-npm install  # Install all dependencies (includes subproject dependencies)
-```
-
-### Build
-
-```bash
-npm run build  # Build all projects using nx
-```
-
-### Individual project builds
-
-```bash
-# MCP Server
-cd mcp-server && npm run build
-
-# Firefox Extension
-cd firefox-extension && npm run build
-```
-
-### Test
-
-```bash
-cd firefox-extension && npm test
-cd firefox-extension && npx jest -t "capture-screenshot"  # Tests matching a name
-```
-
-### Type-check
-
-```bash
-cd mcp-server && npx tsc --noEmit
-cd firefox-extension && npx tsc --noEmit  # esbuild does not check types, so the build passes without this
-```
-
-### Format
-
-```bash
-nix fmt           # treefmt: Biome (TS/JS/JSON/CSS), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt
-nix flake check   # Fails when a file is not formatted
-```
-
-### Try the extension in Firefox
-
-```bash
-cd firefox-extension && npm run build && npx web-ext run
-```
-
-### Start MCP Server
-
-```bash
-cd mcp-server && npm start
-```
+- `task build` (`build:server`, `build:extension`): installs the dependencies when a lockfile changed, and skips what is up to date
+- `task check`: everything CI must pass (`fmt:check`, `typecheck`, `test`, `lint`). esbuild does not check types, so the build passes without `typecheck`
+- `task test -- -t "capture-screenshot"`: the tests matching a name
+- `task fmt`: treefmt, so Biome (TS/JS/JSON/CSS), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt. `nix flake check` fails when a file is not formatted
+- `task dev`: the extension in a throwaway Firefox profile
+- `task pack` (`pack:extension`, `pack:dxt`): the unsigned packages
+- `task release VERSION=1.6.0`: pushes `main` and a tag, which publishes a release. Never run it, nor `release:tag`, without an explicit request
 
 ### Use the MCP server from Claude Code
 
-`.mcp.json` runs the built `mcp-server` as `firefox`. It needs `EXTENSION_SECRET=<key from the extension's options page>` in `.env` (gitignored, never read it).
-
-### Package DXT
-
-```bash
-cd mcp-server && npm run pack-dxt
-```
+`.mcp.json` runs the built `mcp-server` as `firefox`: after a change, `task build:server`, then `/mcp reconnect firefox`. It needs `EXTENSION_SECRET=<key from the extension's options page>` in `.env` (gitignored, never read it).
 
 ## Architecture
 
@@ -120,11 +67,11 @@ A server takes the first free port of `WS_PORT_RANGE` (8089 to 8098), and the ex
 
 Installed extensions update from the `updates.json` of their own channel, so the add-on ID in `firefox-extension/manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
 
-To release, set the version in the three `package.json`, both `manifest.json` and `mcp-server/server.ts`, land it on `main`, then push the tag on that commit. It must be higher than the last one: edge builds are numbered `<version>.<run>`, above `<version>`.
+To release, `task release VERSION=x.y.z` sets the version in every file that declares it, commits it on `main`, then pushes `main` and the tag. The version must be higher than the last one: edge builds are numbered `<version>.<run>`, above `<version>`.
 
 ### Claude Code hooks
 
 `.claude/settings.json` wires two hooks on `Edit`/`Write`:
 
 - `pre-edit.sh` blocks edits to `dist/`, `node_modules/` and lockfiles
-- `post-edit.sh` formats the file with treefmt, then type-checks the touched package (both packages for `common/`). The type-check needs `npm install` to have been run in the checkout
+- `post-edit.sh` formats the file with treefmt, then type-checks the touched package (both packages for `common/`). The type-check needs `task install` to have been run in the checkout

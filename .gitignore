@@ -48,6 +48,9 @@ dist
 
 .nx
 
+# Checksums of go-task
+.task
+
 # DXT
 *.dxt
 

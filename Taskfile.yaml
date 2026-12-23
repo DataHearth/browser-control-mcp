@@ -1,0 +1,186 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+version: "3"
+
+tasks:
+  default:
+    desc: List every task
+    cmd: task --list
+    silent: true
+
+  install:
+    desc: Install the dependencies of both packages, when their lockfile changed
+    deps: [install:server, install:extension]
+
+  install:server:
+    internal: true
+    run: once
+    dir: mcp-server
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmd: npm ci
+
+  install:extension:
+    internal: true
+    run: once
+    dir: firefox-extension
+    sources: [package.json, package-lock.json]
+    generates: [node_modules/.package-lock.json]
+    cmd: npm ci
+
+  build:
+    desc: Build the MCP server and the extension
+    deps: [build:server, build:extension]
+
+  build:server:
+    desc: Build the MCP server, which .mcp.json runs (then /mcp reconnect firefox in Claude Code)
+    deps: [install:server]
+    dir: mcp-server
+    sources:
+      - "*.ts"
+      - tsconfig.json
+      - package-lock.json
+      - ../common/*.ts
+    generates: [dist/server.js]
+    cmd: npm run build
+
+  build:extension:
+    desc: Build the Firefox extension
+    deps: [install:extension]
+    dir: firefox-extension
+    sources:
+      - "*.ts"
+      - options.css
+      - options.html
+      - package.json
+      - package-lock.json
+      - ../common/*.ts
+    generates:
+      - dist/background.js
+      - dist/options.js
+      - dist/options.css
+    cmd: npm run build
+
+  dev:
+    desc: Run the extension in a throwaway Firefox profile (another browser - task dev -- --firefox=<binary>)
+    deps: [build:extension]
+    dir: firefox-extension
+    cmd: npx web-ext run {{.CLI_ARGS}}
+    interactive: true
+
+  test:
+    desc: Run the extension's tests (some of them - task test -- -t "capture-screenshot")
+    deps: [install:extension]
+    dir: firefox-extension
+    cmd: npx jest {{.CLI_ARGS}}
+
+  typecheck:
+    desc: Type-check both packages (esbuild does not, so the build passes without this)
+    deps: [install]
+    cmds:
+      - cd mcp-server && npx tsc --noEmit
+      - cd firefox-extension && npx tsc --noEmit
+
+  lint:
+    desc: Lint the extension as Mozilla does before signing it
+    deps: [build:extension]
+    dir: firefox-extension
+    cmd: npx web-ext lint --self-hosted
+
+  fmt:
+    desc: Format every file (treefmt, configured in flake.nix)
+    cmd: treefmt
+
+  fmt:check:
+    desc: Check formatting without writing
+    cmd: treefmt --ci
+
+  check:
+    desc: Everything CI must pass (formatting, types, tests, lint)
+    # In sequence, not as deps: parallel tasks interleave their output.
+    cmds:
+      - task: fmt:check
+      - task: typecheck
+      - task: test
+      - task: lint
+
+  pack:
+    desc: Pack the unsigned extension and the MCP server's DXT
+    cmds:
+      - task: pack:extension
+      - task: pack:dxt
+
+  pack:extension:
+    desc: Pack the unsigned extension into firefox-extension/web-ext-artifacts/
+    deps: [build:extension]
+    dir: firefox-extension
+    cmd: npx web-ext build
+
+  pack:dxt:
+    desc: Pack the MCP server for Claude Desktop into mcp-server/mcp-server.dxt
+    deps: [build:server]
+    dir: mcp-server
+    cmds:
+      # The DXT ships node_modules as it stands.
+      - defer: npm ci
+      - npm prune --omit=dev
+      - npm run pack-dxt
+
+  image:
+    desc: Build the MCP server's image as browser-control-mcp
+    cmd: docker build -t browser-control-mcp .
+
+  clean:
+    desc: Remove build output and packages
+    cmd: rm -rf .task mcp-server/dist mcp-server/*.dxt firefox-extension/dist firefox-extension/web-ext-artifacts
+
+  # One revision cut from a fresh main@origin, never from @, which would seal the
+  # working copy into the release. jj snapshots the edits on the bookmark move.
+  release:version:
+    desc: Set VERSION in every file that declares it, commit and advance main. Usage - task release:version VERSION=1.6.0
+    requires:
+      vars: [VERSION]
+    vars:
+      V: '{{trimPrefix "v" .VERSION}}'
+    preconditions:
+      - &semver
+        sh: 'echo "{{.V}}" | grep -qE "^[0-9]+\.[0-9]+\.[0-9]+$"'
+        msg: "VERSION must look like 1.6.0 (a leading v is accepted and stripped)"
+      - sh: '[ -z "$(jj log -r "main@origin..main" --no-graph -T change_id)" ]'
+        msg: "main has revisions that are not on origin — push them first"
+    cmds:
+      - jj git fetch --remote origin
+      - 'jj new main@origin -m "chore: release {{.V}}"'
+      - for: [., mcp-server, firefox-extension]
+        cmd: cd {{.ITEM}} && npm version {{.V}} --no-git-tag-version --ignore-scripts
+      - |
+        sed -i 's/^  "version": ".*",$/  "version": "{{.V}}",/' mcp-server/manifest.json firefox-extension/manifest.json
+        sed -i 's/^  version: ".*",$/  version: "{{.V}}",/' mcp-server/server.ts
+      - jj bookmark set main -r @
+
+  release:tag:
+    desc: Tag main v<VERSION> and push both, triggering .github/workflows/release.yml. Usage - task release:tag VERSION=1.6.0
+    requires:
+      vars: [VERSION]
+    vars:
+      V: '{{trimPrefix "v" .VERSION}}'
+    preconditions:
+      - *semver
+      # jj tag list prints nothing on stdout for a name it doesn't have.
+      - sh: '[ -z "$(jj tag list v{{.V}} 2>/dev/null)" ]'
+        msg: "v{{.V}} already exists"
+      # Read main, not the working copy: CI builds from the tag, and checks the other files.
+      - sh: 'jj file show -r main firefox-extension/manifest.json | grep -qF "\"version\": \"{{.V}}\""'
+        msg: "main is not at {{.V}} — run: task release:version VERSION={{.V}}"
+    cmds:
+      - jj tag set v{{.V}} -r main
+      - jj git push --remote origin -b main --tag v{{.V}}
+
+  release:
+    desc: Cut a release end to end — version, commit, advance main, tag and push; CI signs and publishes. Usage - task release VERSION=1.6.0
+    requires:
+      vars: [VERSION]
+    cmds:
+      - task: release:version
+        vars: { VERSION: "{{.VERSION}}" }
+      - task: release:tag
+        vars: { VERSION: "{{.VERSION}}" }
