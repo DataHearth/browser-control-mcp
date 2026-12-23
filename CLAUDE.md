@@ -4,50 +4,65 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-The toolchain (Node.js, `web-ext`, `typescript-language-server`, `nixfmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
+The toolchain (Node.js, `web-ext`, `typescript-language-server`, Biome, `treefmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
 
 ### Installation
+
 ```bash
 npm install  # Install all dependencies (includes subproject dependencies)
 ```
 
 ### Build
+
 ```bash
 npm run build  # Build all projects using nx
 ```
 
 ### Individual project builds
+
 ```bash
 # MCP Server
 cd mcp-server && npm run build
 
-# Firefox Extension  
+# Firefox Extension
 cd firefox-extension && npm run build
 ```
 
 ### Test
+
 ```bash
 cd firefox-extension && npm test
 cd firefox-extension && npx jest -t "capture-screenshot"  # Tests matching a name
 ```
 
 ### Type-check
+
 ```bash
 cd mcp-server && npx tsc --noEmit
 cd firefox-extension && npx tsc --noEmit  # esbuild does not check types, so the build passes without this
 ```
 
+### Format
+
+```bash
+nix fmt           # treefmt: Biome (TS/JS/JSON), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt
+nix flake check   # Fails when a file is not formatted
+```
+
 ### Try the extension in Firefox
+
 ```bash
 cd firefox-extension && npm run build && web-ext run
 ```
 
 ### Start MCP Server
+
 ```bash
 cd mcp-server && npm start
 ```
 
 ### Package DXT
+
 ```bash
 cd mcp-server && npm run pack-dxt
 ```
@@ -61,11 +76,13 @@ This is a monorepo with three main components:
 3. **common**: Shared TypeScript interfaces for message passing between server and extension
 
 ### Communication Flow
+
 - MCP Server ↔ Claude Desktop: MCP protocol over stdio
 - MCP Server ↔ Firefox Extension: WebSocket with authentication via shared secret
 - Extension uses Firefox WebExtensions API for browser control
 
 ### Key Files
+
 - `mcp-server/server.ts`: Main MCP server with tool definitions
 - `mcp-server/browser-api.ts`: WebSocket server the extension connects to
 - `firefox-extension/background.ts`: Extension background script
@@ -74,17 +91,21 @@ This is a monorepo with three main components:
 - `common/extension-messages.ts`: Messages sent from extension to server
 
 ### Authentication
+
 The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`. The extension connects to the server on port 8089 (configurable via `EXTENSION_PORT`).
 
 ### Development Notes
+
 - Uses esbuild for extension bundling
 - TypeScript throughout with shared interfaces
 - Jest for testing (extension only)
 - Nx for monorepo management
 - Extension requires user consent for accessing webpage content by default
-- `origin` is a fork of `upstream` (`eyalzh/browser-control-mcp`). Upstream uses no formatter: do not reformat existing TypeScript, it makes syncing conflict
+- `origin` is a fork of `upstream` (`eyalzh/browser-control-mcp`). Upstream uses no formatter, this fork does: when a sync conflicts, take the upstream side, reapply the fork's change, then run `nix fmt`
 
 ### Claude Code hooks
+
 `.claude/settings.json` wires two hooks on `Edit`/`Write`:
+
 - `pre-edit.sh` blocks edits to `dist/`, `node_modules/` and lockfiles
-- `post-edit.sh` type-checks the touched package (both packages for `common/`) and runs `nixfmt` on Nix files. It needs `npm install` to have been run in the checkout
+- `post-edit.sh` formats the file with treefmt, then type-checks the touched package (both packages for `common/`). The type-check needs `npm install` to have been run in the checkout
