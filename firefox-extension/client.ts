@@ -30,7 +30,7 @@ async function isServerListening(port: number): Promise<boolean> {
 export class WebsocketClient {
   private socket: WebSocket | null = null;
   private readonly port: number;
-  private readonly secret: string;
+  private secret: string;
   private reconnectTimer: number | null = null;
   private connectionAttempts: number = 0;
   private probing: boolean = false;
@@ -123,6 +123,10 @@ export class WebsocketClient {
         console.error("Failed to parse message:", error);
       }
     });
+  }
+
+  public setSecret(secret: string): void {
+    this.secret = secret;
   }
 
   public addMessageListener(

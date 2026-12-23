@@ -105,8 +105,21 @@
             <button class="btn btn-secondary" id="copy-button">
               Copy to Clipboard
             </button>
+            <button class="btn btn-secondary" id="regenerate-button">
+              Regenerate
+            </button>
+            <button class="btn btn-danger" id="confirm-regenerate" hidden>
+              Replace the key
+            </button>
+            <button class="btn btn-secondary" id="cancel-regenerate" hidden>
+              Cancel
+            </button>
             <div class="status" id="status" role="status"></div>
           </div>
+          <p class="text-sm text-muted" id="regenerate-warning" hidden>
+            The current key stops working at once: every MCP client must then be
+            given the new one.
+          </p>
         </div>
       </div>
 

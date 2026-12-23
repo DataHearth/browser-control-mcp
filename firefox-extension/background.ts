@@ -12,7 +12,7 @@ import {
   showConsentGrantedFeedback,
 } from "./capture-consent";
 
-function initClient(port: number, secret: string) {
+function initClient(port: number, secret: string): WebsocketClient {
   const wsClient = new WebsocketClient(port, secret);
   const messageHandler = new MessageHandler(wsClient);
 
@@ -28,6 +28,19 @@ function initClient(port: number, secret: string) {
       if (error instanceof Error) {
         await wsClient.sendErrorToServer(message.correlationId, error.message);
       }
+    }
+  });
+
+  return wsClient;
+}
+
+// The options page can replace the secret while servers are connected: the old one must
+// stop working right away.
+function followSecretChanges(clients: WebsocketClient[]) {
+  browser.storage.onChanged.addListener((changes) => {
+    const secret = changes.config?.newValue?.secret;
+    if (secret) {
+      clients.forEach((client) => client.setSecret(secret));
     }
   });
 }
@@ -77,9 +90,8 @@ initExtension()
       console.error("Secret not found in storage - reinstall extension");
       return;
     }
-    for (const port of [...WS_PORT_RANGE, ...(await getExtraPorts())]) {
-      initClient(port, secret);
-    }
+    const ports = [...WS_PORT_RANGE, ...(await getExtraPorts())];
+    followSecretChanges(ports.map((port) => initClient(port, secret)));
     initCaptureConsentTracking();
     console.log("Browser extension initialized");
   })

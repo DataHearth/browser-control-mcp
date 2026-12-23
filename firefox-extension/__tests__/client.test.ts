@@ -1,5 +1,10 @@
 import { WebsocketClient } from "../client";
 
+jest.mock("../auth", () => ({
+  getMessageSignature: async (message: string, secret: string) =>
+    `${secret}:${message}`,
+}));
+
 class FakeWebSocket extends EventTarget {
   static readonly CONNECTING = 0;
   static readonly OPEN = 1;
@@ -21,6 +26,17 @@ class FakeWebSocket extends EventTarget {
   close() {
     this.readyState = FakeWebSocket.CLOSED;
     this.dispatchEvent(new Event("close"));
+  }
+
+  send = jest.fn();
+
+  receive(payload: object, secret: string) {
+    const signature = `${secret}:${JSON.stringify(payload)}`;
+    this.dispatchEvent(
+      new MessageEvent("message", {
+        data: JSON.stringify({ payload, signature }),
+      })
+    );
   }
 }
 
@@ -74,6 +90,27 @@ describe("WebsocketClient", () => {
     sockets[0].close();
     await jest.advanceTimersByTimeAsync(2000);
     expect(sockets).toHaveLength(2);
+  });
+
+  it("should drop the old secret on an open connection", async () => {
+    jest.spyOn(console, "error").mockImplementation();
+    const listener = jest.fn();
+    client.addMessageListener(listener);
+    client.connect();
+    await jest.advanceTimersByTimeAsync(0);
+    sockets[0].open();
+
+    client.setSecret("new secret");
+    sockets[0].receive({ correlationId: "1" }, "secret");
+    await jest.advanceTimersByTimeAsync(0);
+    expect(listener).not.toHaveBeenCalled();
+    expect(sockets[0].send).toHaveBeenCalledWith(
+      expect.stringContaining("Invalid message signature")
+    );
+
+    sockets[0].receive({ correlationId: "2" }, "new secret");
+    await jest.advanceTimersByTimeAsync(0);
+    expect(listener).toHaveBeenCalledWith({ correlationId: "2" });
   });
 
   it("should wait before retrying a server that refuses the WebSocket", async () => {

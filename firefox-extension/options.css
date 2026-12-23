@@ -76,6 +76,10 @@
     @apply bg-fill hover:bg-fill-hover active:bg-fill-active;
   }
 
+  .btn-danger {
+    @apply bg-fill text-danger hover:bg-fill-hover active:bg-fill-active;
+  }
+
   .field {
     @apply w-full rounded-lg border border-line bg-fill px-3 py-2 font-mono text-sm;
   }

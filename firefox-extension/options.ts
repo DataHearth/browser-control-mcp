@@ -3,6 +3,7 @@
  */
 import {
   getSecret,
+  generateSecret,
   AVAILABLE_TOOLS,
   getAllToolSettings,
   setToolEnabled,
@@ -25,6 +26,18 @@ const secretDisplay = document.getElementById(
   "secret-display"
 ) as HTMLDivElement;
 const copyButton = document.getElementById("copy-button") as HTMLButtonElement;
+const regenerateButton = document.getElementById(
+  "regenerate-button"
+) as HTMLButtonElement;
+const confirmRegenerateButton = document.getElementById(
+  "confirm-regenerate"
+) as HTMLButtonElement;
+const cancelRegenerateButton = document.getElementById(
+  "cancel-regenerate"
+) as HTMLButtonElement;
+const regenerateWarning = document.getElementById(
+  "regenerate-warning"
+) as HTMLParagraphElement;
 const statusElement = document.getElementById("status") as HTMLDivElement;
 const toolSettingsContainer = document.getElementById(
   "tool-settings-container"
@@ -114,6 +127,40 @@ async function copyToClipboard(event: MouseEvent) {
       delete statusElement.dataset.error;
     }, 3000);
   }
+}
+
+/**
+ * Shows or hides the confirmation of the key's replacement
+ */
+function toggleRegenerateConfirmation(shown: boolean) {
+  copyButton.hidden = shown;
+  regenerateButton.hidden = shown;
+  confirmRegenerateButton.hidden = !shown;
+  cancelRegenerateButton.hidden = !shown;
+  regenerateWarning.hidden = !shown;
+}
+
+/**
+ * Replaces the secret. The background script follows the change on its own.
+ */
+async function regenerateSecret(event: MouseEvent) {
+  if (!event.isTrusted) {
+    return;
+  }
+  toggleRegenerateConfirmation(false);
+  try {
+    await generateSecret();
+    await loadSecret();
+    statusElement.textContent = "New key: copy it to your MCP clients.";
+  } catch (error) {
+    console.error("Error regenerating secret:", error);
+    statusElement.textContent = "Failed to regenerate the key";
+    statusElement.dataset.error = "";
+  }
+  setTimeout(() => {
+    statusElement.textContent = "";
+    delete statusElement.dataset.error;
+  }, 5000);
 }
 
 /**
@@ -614,6 +661,13 @@ function hidePermissionModal() {
 
 // Initialize the page
 copyButton.addEventListener("click", copyToClipboard);
+regenerateButton.addEventListener("click", () =>
+  toggleRegenerateConfirmation(true)
+);
+cancelRegenerateButton.addEventListener("click", () =>
+  toggleRegenerateConfirmation(false)
+);
+confirmRegenerateButton.addEventListener("click", regenerateSecret);
 saveDomainListsButton.addEventListener("click", saveDomainLists);
 savePortsButton.addEventListener("click", savePorts);
 clearAuditLogButton.addEventListener("click", handleClearAuditLog);
