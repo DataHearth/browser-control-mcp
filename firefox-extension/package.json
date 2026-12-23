@@ -19,7 +19,8 @@
     "nx": "20.6.0",
     "tailwindcss": "^4.3.5",
     "ts-jest": "^29.4.0",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "web-ext": "^10.10.0"
   },
   "nx": {}
 }

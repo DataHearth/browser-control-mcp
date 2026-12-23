@@ -23,11 +23,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       extension: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.extension == 'true' }}
-    defaults:
-      run:
-        shell: nix develop --command bash -euo pipefail {0}
+      nix: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.nix == 'true' }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -35,28 +34,53 @@ jobs:
           persist-credentials: false
 
       # Each signature is a submission to Mozilla and an update for whoever
-      # runs edge: a push that leaves the extension alone makes neither.
-      - name: Detect extension changes
+      # runs edge: a push that leaves the extension alone makes neither. `nix`
+      # is the flake and the files only its treefmt check covers.
+      - name: Detect changed sections
         id: filter
-        if: github.event_name == 'push'
+        if: github.event_name != 'workflow_dispatch'
         uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         with:
+          # The default quantifier reads the `!` pattern as "any other file".
+          predicate-quantifier: some-with-excludes
           filters: |
             extension:
               - '.github/workflows/ci.yaml'
               - 'common/**'
               - 'firefox-extension/**'
               - '!firefox-extension/__tests__/**'
+            nix:
+              - '**/*.nix'
+              - 'flake.lock'
+              - 'biome.json'
+              - '**/*.{html,md,sh,yaml,yml}'
+              - 'Dockerfile'
 
-      - name: Install Nix
-        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # 31.11.3
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      - name: Read the Biome version
+        id: biome
+        run: echo "version=$(jq -r '."$schema"' biome.json | cut -d/ -f5)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Biome
+        uses: biomejs/setup-biome@4c91541eaada48f67d7dbd7833600ce162b68f51 # v2.7.1
+        with:
+          version: ${{ steps.biome.outputs.version }}
 
       - name: Check the formatting
-        shell: bash
-        run: nix flake check --print-build-logs
+        run: biome format .
 
+      # Package by package: the root only adds nx, which has nothing to
+      # orchestrate here.
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci --prefix mcp-server
+          npm ci --prefix firefox-extension
 
       - name: Type-check
         run: |
@@ -67,7 +91,7 @@ jobs:
         run: npm test --prefix firefox-extension
 
       - name: Build
-        run: npm run build
+        run: npm run build --prefix firefox-extension
 
       # Mozilla signs a version once and Firefox updates to a higher one only,
       # hence the run number as a fourth component. update_url is set here so
@@ -81,8 +105,8 @@ jobs:
           manifest=$(jq --arg run "$RUN_NUMBER" --arg url "$UPDATE_URL" \
             '.version += "." + $run | .browser_specific_settings.gecko.update_url = $url' manifest.json)
           printf '%s\n' "$manifest" > manifest.json
-          web-ext lint --self-hosted
-          web-ext build --filename extension.zip
+          npx web-ext lint --self-hosted
+          npx web-ext build --filename extension.zip
 
       - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -90,6 +114,25 @@ jobs:
           name: extension
           path: firefox-extension/web-ext-artifacts/extension.zip
           if-no-files-found: error
+
+  # The flake evaluates, and every file is formatted as `nix fmt` would.
+  nix:
+    needs: check
+    if: needs.check.outputs.nix == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # 31.11.3
+
+      - name: nix flake check
+        run: nix flake check --print-build-logs
 
   # Its own job: re-running a failed publication must not submit the same
   # version again, which Mozilla refuses.
@@ -105,8 +148,16 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Nix
-        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # 31.11.3
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: "*/package-lock.json"
+
+      # web-ext at the locked version, and no install script beside the keys.
+      - name: Install web-ext
+        run: npm ci --prefix firefox-extension --ignore-scripts
 
       - name: Download the package
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -116,14 +167,14 @@ jobs:
 
       # Mozilla wants the sources of bundled code with every version.
       - name: Sign the extension
-        shell: nix develop --command bash -euo pipefail {0}
         env:
           WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
           WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
         run: |
+          set -euo pipefail
           unzip -q "$RUNNER_TEMP/package/extension.zip" -d "$RUNNER_TEMP/extension"
           git archive --format=zip --output "$RUNNER_TEMP/source.zip" HEAD
-          web-ext sign --channel unlisted --source-dir "$RUNNER_TEMP/extension" \
+          firefox-extension/node_modules/.bin/web-ext sign --channel unlisted --source-dir "$RUNNER_TEMP/extension" \
             --artifacts-dir "$RUNNER_TEMP/signed" --upload-source-code "$RUNNER_TEMP/source.zip"
 
       - name: Write the update manifest

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-The toolchain (Node.js, `web-ext`, `typescript-language-server`, Biome, `treefmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
+The toolchain (Node.js, `typescript-language-server`, Biome, `treefmt`) comes from the flake devShell, loaded by direnv (`.envrc`).
 
 ### Installation
 
@@ -52,7 +52,7 @@ nix flake check   # Fails when a file is not formatted
 ### Try the extension in Firefox
 
 ```bash
-cd firefox-extension && npm run build && web-ext run
+cd firefox-extension && npm run build && npx web-ext run
 ```
 
 ### Start MCP Server
@@ -106,7 +106,7 @@ The extension generates a random secret key that must be configured in the MCP s
 
 ### CI
 
-`.github/workflows/ci.yaml` checks every push and pull request inside the devShell. On `main`, when the extension changed, it then has it signed by Mozilla (unlisted channel, secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`), replaces `browser-control-mcp-edge.xpi` and `updates.json` in the single `edge` pre-release and moves the `edge` tag. Installed copies update from `updates.json`, so the add-on ID in `manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
+`.github/workflows/ci.yaml` checks every push and pull request with plain Node.js and Biome (version from the `$schema` of `biome.json`, to keep equal to the flake's). Nix only runs `nix flake check`, when the flake or a file that only treefmt covers changed. On `main`, when the extension changed, it then has it signed by Mozilla (unlisted channel, secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`), replaces `browser-control-mcp-edge.xpi` and `updates.json` in the single `edge` pre-release and moves the `edge` tag. Installed copies update from `updates.json`, so the add-on ID in `manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
 
 ### Claude Code hooks
 

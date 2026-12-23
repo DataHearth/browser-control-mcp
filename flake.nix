@@ -72,8 +72,6 @@
 
           devshells.default.packages = with pkgs; [
             nodejs
-            web-ext
-            unzip
             typescript-language-server
             nixfmt
             biome
