@@ -55,9 +55,16 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 
 ### Option 1: Install the Firefox and Claude Desktop extensions
 
-Download and open the latest build of this fork's Firefox extension / add-on, signed by Mozilla: [browser-control-mcp-edge.xpi](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.xpi). It needs Firefox 140 or later and updates itself. The original add-on is [available on addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/browser-control-mcp/). Complete the installation based on the instructions in the "Manage extension" page, which will open automatically after installation.
+1. Download and open the Firefox extension / add-on, signed by Mozilla: [browser-control-mcp.xpi](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.xpi). It needs Firefox 140 or later and updates itself. Complete the installation based on the instructions in the "Manage extension" page, which will open automatically after installation.
+2. Download the Claude Desktop extension: [browser-control-mcp.dxt](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.dxt). Open it or drag it into Claude Desktop's settings window, then make sure to enable it. This will only work with the latest versions of Claude Desktop, which does not update it: download it again for a new version.
 
-The add-on's "Manage extension" page will include a link to the Claude Desktop DXT file. You can also download it here: [browser-control-mcp-edge.dxt](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.dxt), always the latest build. After downloading the file, open it or drag it into Claude Desktop's settings window. Make sure to enable the DXT extension after installing it. This will only work with the latest versions of Claude Desktop. If you wish to install the MCP server locally, see the MCP configuration below.
+If you wish to install the MCP server locally, see the MCP configuration below.
+
+#### Edge builds
+
+To follow the latest state of `main` instead, install both files from the [edge pre-release](https://github.com/DataHearth/browser-control-mcp/releases/tag/edge): [browser-control-mcp-edge.xpi](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.xpi) and [browser-control-mcp-edge.dxt](https://github.com/DataHearth/browser-control-mcp/releases/download/edge/browser-control-mcp-edge.dxt). An edge extension updates to the next edge build, a standard one to the next release: to switch, install the other file.
+
+The original add-on, by eyalzh, is [available on addons.mozilla.org](https://addons.mozilla.org/en-US/firefox/addon/browser-control-mcp/).
 
 ### Option 2: Build from code
 
