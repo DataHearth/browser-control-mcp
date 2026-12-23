@@ -105,7 +105,7 @@ A server takes the first free port of `WS_PORT_RANGE` (8089 to 8098), and the ex
 ### Development Notes
 
 - Uses esbuild for extension bundling
-- The options page is styled with Tailwind CSS v4: utilities in `options.html` and `options.ts`, shared components in `options.css`, built to `dist/options.css` by `npm run build`. No inline styles; `options.ts` marks errors with `data-error`
+- The options page is styled with Tailwind CSS v4: utilities in `options.html` and `options.ts`, shared components in `options.css`, built to `dist/options.css` by `npm run build`. No inline styles; `options.ts` marks errors with `data-error`. It shows inside `about:addons`: colors derive from the text color to follow the theme, and `browser_style` is off because Firefox's own sheet would override Tailwind's layers
 - TypeScript throughout with shared interfaces
 - Jest for testing (extension only)
 - Nx for monorepo management

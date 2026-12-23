@@ -13,7 +13,8 @@
     "default_title": "Browser Control MCP: allow a screenshot of this tab"
   },
   "options_ui": {
-    "page": "options.html"
+    "page": "options.html",
+    "browser_style": false
   },
   "browser_specific_settings": {
     "gecko": {

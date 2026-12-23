@@ -6,31 +6,29 @@
     <link rel="stylesheet" href="dist/options.css" />
   </head>
 
-  <body class="mx-auto max-w-210 p-5 text-neutral-900">
+  <body class="mx-auto max-w-210 px-4 py-2">
     <!-- Permission Request Modal -->
     <div
       id="permission-modal"
       class="fixed inset-0 z-1000 flex items-center justify-center bg-black/50 hidden"
     >
       <div
-        class="w-9/10 max-w-125 rounded-lg bg-white p-8 text-center shadow-lg"
+        class="w-9/10 max-w-125 rounded-lg border border-line bg-[Canvas] p-8 text-center shadow-lg"
       >
-        <h2 class="mb-5 text-2xl font-bold text-neutral-800">
-          Permission Required
-        </h2>
-        <p class="text-neutral-600">
+        <h2 class="mb-5 text-xl font-semibold">Permission Required</h2>
+        <p class="text-muted">
           The Browser Control MCP extension needs permission to access:
         </p>
         <div
-          class="mx-1 inline-block rounded-sm border border-neutral-300 bg-neutral-100 px-3 py-2 font-mono text-sm font-bold"
+          class="mx-1 inline-block rounded-lg border border-line bg-fill px-3 py-2 font-mono text-sm font-bold"
           id="permission-domain"
         ></div>
-        <p id="permission-text" class="text-neutral-600">
+        <p id="permission-text" class="text-muted">
           This will allow the extension to interact with pages on this domain as
           requested by the MCP server.
         </p>
         <div class="mt-6 flex justify-center gap-2.5">
-          <button id="grant-btn" class="btn btn-primary font-bold">
+          <button id="grant-btn" class="btn btn-primary">
             Grant Permission
           </button>
           <button id="cancel-btn" class="btn btn-secondary">Cancel</button>
@@ -39,13 +37,10 @@
     </div>
 
     <div
-      class="rounded-lg bg-neutral-50 p-5 shadow-sm modal-open:pointer-events-none modal-open:blur-[2px]"
+      class="modal-open:pointer-events-none modal-open:blur-[2px]"
       id="main-content"
     >
-      <h1 class="mb-5 text-3xl font-bold text-neutral-800">
-        Browser Control MCP Options
-      </h1>
-      <p>Configure settings for the Browser Control MCP extension.</p>
+      <h1 class="sr-only">Browser Control MCP Options</h1>
 
       <div class="section-container">
         <h2>MCP Server Installation</h2>
@@ -56,7 +51,7 @@
           </p>
 
           <div class="my-4">
-            <h3 class="my-2.5 font-bold text-neutral-800">
+            <h3 class="my-2 font-semibold">
               Option 1: Download DXT Package (Claude Desktop only)
             </h3>
             <p>Download and open the pre-built DXT package:</p>
@@ -70,14 +65,14 @@
           </div>
 
           <div class="my-4">
-            <h3 class="my-2.5 font-bold text-neutral-800">
+            <h3 class="my-2 font-semibold">
               Option 2: Manual MCP Installation
             </h3>
             <p>
               Follow the detailed setup instructions in the github repository:
             </p>
             <a
-              href="https://github.com/eyalzh/browser-control-mcp?tab=readme-ov-file#installation"
+              href="https://github.com/DataHearth/browser-control-mcp?tab=readme-ov-file#installation"
               target="_blank"
               rel="noopener noreferrer"
               class="btn btn-secondary my-1"
@@ -86,7 +81,7 @@
             </a>
           </div>
 
-          <p class="text-sm text-neutral-600">
+          <p class="text-sm text-muted">
             After installing the MCP server, you'll need to configure it with
             the secret key shown below.
           </p>
@@ -101,15 +96,17 @@
             installed and is used to authenticate connections to the MCP server:
           </p>
           <div
-            class="rounded-sm border border-neutral-300 bg-neutral-100 p-2.5 font-mono text-sm break-all data-error:text-red-600"
+            class="field break-all data-error:text-danger"
             id="secret-display"
           >
             Loading...
           </div>
-          <button class="btn btn-primary mt-2.5" id="copy-button">
-            Copy to Clipboard
-          </button>
-          <div class="status" id="status"></div>
+          <div class="actions">
+            <button class="btn btn-secondary" id="copy-button">
+              Copy to Clipboard
+            </button>
+            <div class="status" id="status" role="status"></div>
+          </div>
         </div>
       </div>
 
@@ -126,12 +123,12 @@
             type="text"
             id="ports-input"
             placeholder="8889, 9000"
-            class="w-full rounded-sm border border-neutral-300 p-2 font-mono text-sm"
+            class="field"
           />
-          <button class="btn btn-primary mt-2.5" id="save-ports">
-            Save Ports
-          </button>
-          <div class="status" id="ports-status"></div>
+          <div class="actions">
+            <button class="btn btn-primary" id="save-ports">Save Ports</button>
+            <div class="status" id="ports-status" role="status"></div>
+          </div>
         </div>
       </div>
 
@@ -166,22 +163,20 @@
           <p>Configure which domains the extension can interact with:</p>
 
           <div class="mt-5">
-            <h3 class="my-4 text-lg font-bold">Domain Deny List</h3>
+            <h3 class="my-2 font-semibold">Domain Deny List</h3>
             <p>
               The extension will not open tabs or get content from tabs with
               these domains (one domain per line):
             </p>
-            <textarea
-              id="domain-deny-list"
-              rows="6"
-              class="w-full rounded-sm border border-neutral-300 p-2 font-mono text-sm"
-            ></textarea>
+            <textarea id="domain-deny-list" rows="6" class="field"></textarea>
           </div>
 
-          <button id="save-domain-lists" class="btn btn-primary mt-4">
-            Save Domain Lists
-          </button>
-          <div class="status" id="domain-status"></div>
+          <div class="actions">
+            <button id="save-domain-lists" class="btn btn-primary">
+              Save Domain Lists
+            </button>
+            <div class="status" id="domain-status" role="status"></div>
+          </div>
         </div>
       </div>
 
@@ -205,11 +200,11 @@
             <div class="loading">Loading audit log...</div>
           </div>
 
-          <div class="mt-4">
-            <button id="clear-audit-log" class="btn btn-primary mt-2.5">
+          <div class="actions">
+            <button id="clear-audit-log" class="btn btn-secondary">
               Clear Log
             </button>
-            <div class="status" id="audit-log-status"></div>
+            <div class="status" id="audit-log-status" role="status"></div>
           </div>
         </div>
       </div>

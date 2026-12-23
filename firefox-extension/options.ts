@@ -131,24 +131,24 @@ async function createToolSettingsUI() {
 
     const toolRow = document.createElement("div");
     toolRow.className =
-      "flex items-center justify-between border-b border-neutral-200 py-2.5 last:border-b-0";
+      "flex items-center justify-between border-b border-line py-2.5 last:border-b-0";
 
     const labelContainer = document.createElement("div");
     labelContainer.className = "flex-1 pr-5";
 
     const toolName = document.createElement("div");
-    toolName.className = "mb-1 font-bold";
+    toolName.className = "font-semibold";
     toolName.textContent = tool.name;
 
     const toolDescription = document.createElement("div");
-    toolDescription.className = "text-sm text-neutral-600";
+    toolDescription.className = "text-sm text-muted";
     toolDescription.textContent = tool.description;
 
     labelContainer.appendChild(toolName);
     labelContainer.appendChild(toolDescription);
 
     const toggleContainer = document.createElement("label");
-    toggleContainer.className = "relative inline-block h-6 w-12.5";
+    toggleContainer.className = "relative inline-block h-5 w-9";
 
     const checkbox = document.createElement("input");
     checkbox.type = "checkbox";
@@ -159,9 +159,9 @@ async function createToolSettingsUI() {
 
     const slider = document.createElement("span");
     slider.className =
-      "absolute inset-0 cursor-pointer rounded-full bg-neutral-300 transition-colors duration-400 " +
-      "before:absolute before:bottom-1 before:left-1 before:size-4 before:rounded-full before:bg-white before:transition-transform before:duration-400 " +
-      "peer-checked:bg-blue-500 peer-checked:before:translate-x-6.5 peer-focus-visible:ring-2 peer-focus-visible:ring-blue-300";
+      "absolute inset-0 cursor-pointer rounded-full border border-line bg-fill-active transition-colors " +
+      "before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-current before:transition-transform " +
+      "peer-checked:border-transparent peer-checked:bg-accent peer-checked:before:translate-x-4 peer-checked:before:bg-on-accent peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent";
 
     toggleContainer.appendChild(checkbox);
     toggleContainer.appendChild(slider);
@@ -326,7 +326,7 @@ async function savePorts(event: MouseEvent) {
  */
 function showAuditLogMessage(text: string) {
   const message = document.createElement("div");
-  message.className = "p-5 text-center text-neutral-500 italic";
+  message.className = "p-5 text-center text-muted italic";
   message.textContent = text;
   auditLogContainer.replaceChildren(message);
 }
@@ -358,8 +358,7 @@ async function loadAuditLog() {
     const headers = ["Tool", "Timestamp", "Domain"];
     headers.forEach((headerText) => {
       const th = document.createElement("th");
-      th.className =
-        "border-b border-neutral-200 bg-neutral-100 px-3 py-2 text-neutral-800";
+      th.className = "border-b border-line bg-fill px-3 py-2 font-semibold";
       th.textContent = headerText;
       headerRow.appendChild(th);
     });
@@ -372,8 +371,7 @@ async function loadAuditLog() {
 
     auditLog.forEach((entry) => {
       const row = document.createElement("tr");
-      row.className =
-        "text-neutral-600 *:border-b *:border-neutral-200 *:px-3 *:py-2";
+      row.className = "*:border-b *:border-line *:px-3 *:py-2";
 
       // Tool name
       const toolCell = document.createElement("td");
