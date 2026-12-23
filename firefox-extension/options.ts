@@ -174,7 +174,7 @@ async function createToolSettingsUI() {
 
   // Create a toggle switch for each tool
   AVAILABLE_TOOLS.forEach((tool) => {
-    const isEnabled = toolSettings[tool.id] !== false; // Default to true if not set
+    const isEnabled = toolSettings[tool.id];
 
     const toolRow = document.createElement("div");
     toolRow.className =

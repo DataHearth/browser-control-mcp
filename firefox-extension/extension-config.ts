@@ -14,6 +14,9 @@ export interface ToolInfo {
   id: string;
   name: string;
   description: string;
+  // Applies until the user sets the toggle. False for a tool that needs an opt-in: an
+  // update must not switch it on.
+  enabledByDefault: boolean;
 }
 
 export const AVAILABLE_TOOLS: ToolInfo[] = [
@@ -21,43 +24,51 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
     id: "open-browser-tab",
     name: "Open Browser Tab",
     description: "Allows the MCP server to open new browser tabs",
+    enabledByDefault: true,
   },
   {
     id: "close-browser-tabs",
     name: "Close Browser Tabs",
     description: "Allows the MCP server to close browser tabs",
+    enabledByDefault: true,
   },
   {
     id: "get-list-of-open-tabs",
     name: "Get List of Open Tabs",
     description: "Allows the MCP server to get a list of all open tabs",
+    enabledByDefault: true,
   },
   {
     id: "get-recent-browser-history",
     name: "Get Recent Browser History",
     description: "Allows the MCP server to access your recent browsing history",
+    enabledByDefault: true,
   },
   {
     id: "get-tab-web-content",
     name: "Get Tab Web Content",
     description: "Allows the MCP server to read the content of web pages",
+    enabledByDefault: true,
   },
   {
     id: "reorder-browser-tabs",
     name: "Reorder/Group Browser Tabs",
     description: "Allows the MCP server to reorder/group your browser tabs",
+    enabledByDefault: true,
   },
   {
     id: "find-highlight-in-browser-tab",
     name: "Find and Highlight in Browser Tab",
     description:
       "Allows the MCP server to search for and highlight text in web pages",
+    enabledByDefault: true,
   },
   {
     id: "capture-tab-screenshot",
     name: "Capture Tab Screenshot",
     description:
       "Allows the MCP server to capture a screenshot of a tab, after you authorize that tab with the toolbar button",
+    enabledByDefault: true,
   },
 ];
 
@@ -87,53 +98,75 @@ export interface AuditLogEntry {
   url?: string;
 }
 
-// Extended config interface
-export interface ExtensionConfig {
-  secret: string;
+// Up to 1.5.3, everything was stored in a single "config" object
+interface LegacyConfig {
+  secret?: string;
   toolSettings?: ToolSettings;
   domainDenyList?: string[];
-  ports: number[];
+  ports?: number[];
   auditLog?: AuditLogEntry[];
 }
 
+function toolStorageKey(toolId: string): string {
+  return `toolEnabled:${toolId}`;
+}
+
+let migration: Promise<void> | undefined;
+
 /**
- * Gets the default tool settings (all enabled)
+ * Moves the settings of the legacy "config" object to one key each, then removes it: a
+ * replaced secret or a cleared audit log must not stay in storage.
+ *
+ * The background and the options pages share the storage, hence the Web Lock, and nothing
+ * may be read or written before this resolves. Values already under their own key are
+ * newer (the previous attempt was interrupted), so they win.
+ */
+function migrateLegacyConfig(): Promise<void> {
+  migration ??= navigator.locks
+    .request("legacy-config", async () => {
+      const { config }: { config?: LegacyConfig } =
+        await browser.storage.local.get("config");
+      if (!config) {
+        return;
+      }
+
+      const { toolSettings, ...settings } = config;
+      const legacy: Record<string, unknown> = { ...settings };
+      for (const [toolId, enabled] of Object.entries(toolSettings ?? {})) {
+        legacy[toolStorageKey(toolId)] = enabled;
+      }
+      const newer = await browser.storage.local.get(Object.keys(legacy));
+      Object.keys(newer).forEach((key) => delete legacy[key]);
+      await browser.storage.local.set(legacy);
+      await browser.storage.local.remove("config");
+    })
+    .catch((error) => {
+      migration = undefined;
+      throw error;
+    });
+  return migration;
+}
+
+async function readSetting<T>(key: string, defaultValue: T): Promise<T> {
+  await migrateLegacyConfig();
+  const stored = await browser.storage.local.get(key);
+  return stored[key] ?? defaultValue;
+}
+
+async function writeSetting(key: string, value: unknown): Promise<void> {
+  await migrateLegacyConfig();
+  await browser.storage.local.set({ [key]: value });
+}
+
+/**
+ * Gets the default tool settings
  */
 export function getDefaultToolSettings(): ToolSettings {
   const settings: ToolSettings = {};
   AVAILABLE_TOOLS.forEach((tool) => {
-    settings[tool.id] = true;
+    settings[tool.id] = tool.enabledByDefault;
   });
   return settings;
-}
-
-/**
- * Gets the extension configuration from storage
- * @returns A Promise that resolves with the extension configuration
- */
-export async function getConfig(): Promise<ExtensionConfig> {
-  const configObj = await browser.storage.local.get("config");
-  const config: ExtensionConfig = configObj.config || { secret: "" };
-
-  // Initialize toolSettings if it doesn't exist
-  if (!config.toolSettings) {
-    config.toolSettings = getDefaultToolSettings();
-  }
-
-  if (!config.ports) {
-    config.ports = [];
-  }
-
-  return config;
-}
-
-/**
- * Saves the extension configuration to storage
- * @param config The configuration to save
- * @returns A Promise that resolves when the configuration is saved
- */
-export async function saveConfig(config: ExtensionConfig): Promise<void> {
-  await browser.storage.local.set({ config });
 }
 
 /**
@@ -141,8 +174,7 @@ export async function saveConfig(config: ExtensionConfig): Promise<void> {
  * @returns A Promise that resolves with the secret
  */
 export async function getSecret(): Promise<string> {
-  const config = await getConfig();
-  return config.secret;
+  return readSetting("secret", "");
 }
 
 /**
@@ -150,10 +182,9 @@ export async function getSecret(): Promise<string> {
  * @returns A Promise that resolves with the new secret
  */
 export async function generateSecret(): Promise<string> {
-  const config = await getConfig();
-  config.secret = crypto.randomUUID();
-  await saveConfig(config);
-  return config.secret;
+  const secret = crypto.randomUUID();
+  await writeSetting("secret", secret);
+  return secret;
 }
 
 /**
@@ -162,9 +193,11 @@ export async function generateSecret(): Promise<string> {
  * @returns A Promise that resolves with true if the tool is enabled, false otherwise
  */
 export async function isToolEnabled(toolId: string): Promise<boolean> {
-  const config = await getConfig();
-  // Default to true if not explicitly set to false
-  return config.toolSettings?.[toolId] !== false;
+  const tool = AVAILABLE_TOOLS.find((t) => t.id === toolId);
+  if (!tool) {
+    return false;
+  }
+  return readSetting(toolStorageKey(toolId), tool.enabledByDefault);
 }
 
 /**
@@ -193,16 +226,7 @@ export async function setToolEnabled(
   toolId: string,
   enabled: boolean
 ): Promise<void> {
-  const config = await getConfig();
-
-  // Update the setting
-  if (!config.toolSettings) {
-    config.toolSettings = getDefaultToolSettings();
-  }
-  config.toolSettings[toolId] = enabled;
-
-  // Save back to storage
-  await saveConfig(config);
+  await writeSetting(toolStorageKey(toolId), enabled);
 }
 
 /**
@@ -210,8 +234,13 @@ export async function setToolEnabled(
  * @returns A Promise that resolves with the current tool settings
  */
 export async function getAllToolSettings(): Promise<ToolSettings> {
-  const config = await getConfig();
-  return config.toolSettings || getDefaultToolSettings();
+  const settings = getDefaultToolSettings();
+  await Promise.all(
+    Object.keys(settings).map(async (toolId) => {
+      settings[toolId] = await isToolEnabled(toolId);
+    })
+  );
+  return settings;
 }
 
 /**
@@ -219,8 +248,7 @@ export async function getAllToolSettings(): Promise<ToolSettings> {
  * @returns A Promise that resolves with the domain deny list
  */
 export async function getDomainDenyList(): Promise<string[]> {
-  const config = await getConfig();
-  return config.domainDenyList || [];
+  return readSetting("domainDenyList", []);
 }
 
 /**
@@ -229,36 +257,22 @@ export async function getDomainDenyList(): Promise<string[]> {
  * @returns A Promise that resolves when the setting is saved
  */
 export async function setDomainDenyList(domains: string[]): Promise<void> {
-  const config = await getConfig();
-  config.domainDenyList = domains;
-  await saveConfig(config);
+  await writeSetting("domainDenyList", domains);
 }
 
 /**
  * Checks if a domain is in the deny list
  * @param url The URL to check
- * @returns A Promise that resolves with true if the domain is in the deny list, false otherwise
+ * @returns A Promise that resolves with true if the domain is in the deny list, false otherwise.
+ * It rejects when the list cannot be read, so that callers do not act on the page
  */
 export async function isDomainInDenyList(url: string): Promise<boolean> {
-  try {
-    // Extract the domain from the URL
-    const urlObj = new URL(url);
-    const domain = urlObj.hostname;
-
-    // Get the deny list
-    const denyList = await getDomainDenyList();
-
-    // Check if the domain is in the deny list
-    return denyList.some(
-      (deniedDomain) =>
-        domain.toLowerCase() === deniedDomain.toLowerCase() ||
-        domain.toLowerCase().endsWith(`.${deniedDomain.toLowerCase()}`)
-    );
-  } catch (error) {
-    console.error(`Error checking domain in deny list: ${error}`);
-    // If there's an error parsing the URL, return false
-    return false;
-  }
+  const domain = new URL(url).hostname.toLowerCase();
+  const denyList = await getDomainDenyList();
+  return denyList.some((deniedDomain) => {
+    const denied = deniedDomain.toLowerCase();
+    return domain === denied || domain.endsWith(`.${denied}`);
+  });
 }
 
 /**
@@ -266,8 +280,8 @@ export async function isDomainInDenyList(url: string): Promise<boolean> {
  * @returns A Promise that resolves with the ports list
  */
 export async function getExtraPorts(): Promise<number[]> {
-  const config = await getConfig();
-  return config.ports.filter((port) => !WS_PORT_RANGE.includes(port));
+  const ports = await readSetting<number[]>("ports", []);
+  return ports.filter((port) => !WS_PORT_RANGE.includes(port));
 }
 
 /**
@@ -276,9 +290,12 @@ export async function getExtraPorts(): Promise<number[]> {
  * @returns A Promise that resolves when the setting is saved
  */
 export async function setExtraPorts(ports: number[]): Promise<void> {
-  const config = await getConfig();
-  config.ports = ports;
-  await saveConfig(config);
+  await writeSetting("ports", ports);
+}
+
+// The background page appends while an options page clears: only a Web Lock orders the two
+function withAuditLogLock(update: () => Promise<void>): Promise<void> {
+  return navigator.locks.request("audit-log", update);
 }
 
 /**
@@ -287,21 +304,10 @@ export async function setExtraPorts(ports: number[]): Promise<void> {
  * @returns A Promise that resolves when the entry is saved
  */
 export async function addAuditLogEntry(entry: AuditLogEntry): Promise<void> {
-  const config = await getConfig();
-
-  if (!config.auditLog) {
-    config.auditLog = [];
-  }
-
-  // Add the new entry at the beginning
-  config.auditLog.unshift(entry);
-
-  // Keep only the last AUDIT_LOG_SIZE_LIMIT entries
-  if (config.auditLog.length > AUDIT_LOG_SIZE_LIMIT) {
-    config.auditLog = config.auditLog.slice(0, AUDIT_LOG_SIZE_LIMIT);
-  }
-
-  await saveConfig(config);
+  await withAuditLogLock(async () => {
+    const auditLog = [entry, ...(await getAuditLog())];
+    await writeSetting("auditLog", auditLog.slice(0, AUDIT_LOG_SIZE_LIMIT));
+  });
 }
 
 /**
@@ -309,8 +315,7 @@ export async function addAuditLogEntry(entry: AuditLogEntry): Promise<void> {
  * @returns A Promise that resolves with the audit log entries
  */
 export async function getAuditLog(): Promise<AuditLogEntry[]> {
-  const config = await getConfig();
-  return config.auditLog || [];
+  return readSetting("auditLog", []);
 }
 
 /**
@@ -318,9 +323,7 @@ export async function getAuditLog(): Promise<AuditLogEntry[]> {
  * @returns A Promise that resolves when the audit log is cleared
  */
 export async function clearAuditLog(): Promise<void> {
-  const config = await getConfig();
-  config.auditLog = [];
-  await saveConfig(config);
+  await withAuditLogLock(() => writeSetting("auditLog", []));
 }
 
 /**

@@ -1,8 +1,8 @@
 import { MessageHandler } from "../message-handler";
 import { WebsocketClient } from "../client";
 import type { ServerMessageRequest } from "@browser-control-mcp/common";
-import { ExtensionConfig } from "../extension-config";
 import { grantCaptureConsent, revokeCaptureConsent } from "../capture-consent";
+import { setStorage } from "./setup";
 
 // Mock the WebsocketClient
 jest.mock("../client", () => {
@@ -31,49 +31,13 @@ describe("MessageHandler", () => {
     ) as jest.Mocked<WebsocketClient>;
     messageHandler = new MessageHandler(mockClient);
 
-    // Mock browser.storage.local.get to return default config
-    const defaultConfig: ExtensionConfig = {
-      secret: "test-secret",
-      toolSettings: {
-        "open-browser-tab": true,
-        "close-browser-tabs": true,
-        "get-list-of-open-tabs": true,
-        "get-recent-browser-history": true,
-        "get-tab-web-content": true,
-        "reorder-browser-tabs": true,
-        "find-highlight-in-browser-tab": true,
-      },
-      domainDenyList: [],
-      ports: [8089],
-      auditLog: [],
-    };
-
-    (browser.storage.local.get as jest.Mock).mockResolvedValue({
-      config: defaultConfig,
-    });
+    setStorage({ secret: "test-secret" });
   });
 
   describe("handleDecodedMessage", () => {
     it("should throw an error if command is not allowed", async () => {
       // Arrange
-      const configWithDisabledOpenTab: ExtensionConfig = {
-        secret: "test-secret",
-        toolSettings: {
-          "open-browser-tab": false, // Disable open-tab command
-          "close-browser-tabs": true,
-          "get-list-of-open-tabs": true,
-          "get-recent-browser-history": true,
-          "get-tab-web-content": true,
-          "reorder-browser-tabs": true,
-          "find-highlight-in-browser-tab": true,
-        },
-        domainDenyList: [],
-        ports: [8089],
-        auditLog: [],
-      };
-      (browser.storage.local.get as jest.Mock).mockResolvedValue({
-        config: configWithDisabledOpenTab,
-      });
+      setStorage({ "toolEnabled:open-browser-tab": false });
 
       const request: ServerMessageRequest = {
         cmd: "open-tab",
@@ -130,24 +94,7 @@ describe("MessageHandler", () => {
 
       it("should throw an error if domain is in deny list", async () => {
         // Arrange
-        const configWithDenyList: ExtensionConfig = {
-          secret: "test-secret",
-          toolSettings: {
-            "open-browser-tab": true,
-            "close-browser-tabs": true,
-            "get-list-of-open-tabs": true,
-            "get-recent-browser-history": true,
-            "get-tab-web-content": true,
-            "reorder-browser-tabs": true,
-            "find-highlight-in-browser-tab": true,
-          },
-          domainDenyList: ["example.com", "another.com"],
-          ports: [8089],
-          auditLog: [],
-        };
-        (browser.storage.local.get as jest.Mock).mockResolvedValue({
-          config: configWithDenyList,
-        });
+        setStorage({ domainDenyList: ["example.com", "another.com"] });
 
         const request: ServerMessageRequest = {
           cmd: "open-tab",
@@ -162,26 +109,29 @@ describe("MessageHandler", () => {
         expect(browser.tabs.create).not.toHaveBeenCalled();
       });
 
+      it("should not open the tab when the deny list cannot be read", async () => {
+        const read = (
+          browser.storage.local.get as jest.Mock
+        ).getMockImplementation()!;
+        (browser.storage.local.get as jest.Mock).mockImplementation((key) =>
+          key === "domainDenyList"
+            ? Promise.reject(new Error("Storage failure"))
+            : read(key)
+        );
+
+        await expect(
+          messageHandler.handleDecodedMessage({
+            cmd: "open-tab",
+            url: "https://example.com",
+            correlationId: "test-correlation-id",
+          })
+        ).rejects.toThrow("Storage failure");
+        expect(browser.tabs.create).not.toHaveBeenCalled();
+      });
+
       it("should open a new tab in the domain is not in the deny list", async () => {
         // Arrange
-        const configWithDenyList: ExtensionConfig = {
-          secret: "test-secret",
-          toolSettings: {
-            "open-browser-tab": true,
-            "close-browser-tabs": true,
-            "get-list-of-open-tabs": true,
-            "get-recent-browser-history": true,
-            "get-tab-web-content": true,
-            "reorder-browser-tabs": true,
-            "find-highlight-in-browser-tab": true,
-          },
-          domainDenyList: ["example.com", "another.com"],
-          ports: [8089],
-          auditLog: [],
-        };
-        (browser.storage.local.get as jest.Mock).mockResolvedValue({
-          config: configWithDenyList,
-        });
+        setStorage({ domainDenyList: ["example.com", "another.com"] });
 
         const request: ServerMessageRequest = {
           cmd: "open-tab",
@@ -386,24 +336,7 @@ describe("MessageHandler", () => {
 
       it("should throw an error if tab URL domain is in deny list", async () => {
         // Arrange
-        const configWithDenyList: ExtensionConfig = {
-          secret: "test-secret",
-          toolSettings: {
-            "open-browser-tab": true,
-            "close-browser-tabs": true,
-            "get-list-of-open-tabs": true,
-            "get-recent-browser-history": true,
-            "get-tab-web-content": true,
-            "reorder-browser-tabs": true,
-            "find-highlight-in-browser-tab": true,
-          },
-          domainDenyList: ["example.com"], // Add example.com to deny list
-          ports: [8089],
-          auditLog: [],
-        };
-        (browser.storage.local.get as jest.Mock).mockResolvedValue({
-          config: configWithDenyList,
-        });
+        setStorage({ domainDenyList: ["example.com"] });
 
         const request: ServerMessageRequest = {
           cmd: "get-tab-content",
@@ -672,15 +605,7 @@ describe("MessageHandler", () => {
       it("should throw an error if tab URL domain is in deny list", async () => {
         // Arrange
         grantCaptureConsent(123, "https://example.com");
-        const configWithDenyList: ExtensionConfig = {
-          secret: "test-secret",
-          domainDenyList: ["example.com"],
-          ports: [8089],
-          auditLog: [],
-        };
-        (browser.storage.local.get as jest.Mock).mockResolvedValue({
-          config: configWithDenyList,
-        });
+        setStorage({ domainDenyList: ["example.com"] });
 
         const mockTab = {
           id: 123,
@@ -701,15 +626,7 @@ describe("MessageHandler", () => {
       it("should throw an error if the tool is disabled in settings", async () => {
         // Arrange
         grantCaptureConsent(123, "https://example.com");
-        (browser.storage.local.get as jest.Mock).mockResolvedValue({
-          config: {
-            secret: "test-secret",
-            toolSettings: { "capture-tab-screenshot": false },
-            domainDenyList: [],
-            ports: [8089],
-            auditLog: [],
-          } as ExtensionConfig,
-        });
+        setStorage({ "toolEnabled:capture-tab-screenshot": false });
 
         // Act & Assert
         await expect(

@@ -3,8 +3,8 @@ import { MessageHandler } from "./message-handler";
 import {
   WS_PORT_RANGE,
   generateSecret,
-  getConfig,
   getExtraPorts,
+  getSecret,
 } from "./extension-config";
 import {
   grantCaptureConsent,
@@ -19,14 +19,16 @@ function initClient(port: number, secret: string): WebsocketClient {
   wsClient.connect();
 
   wsClient.addMessageListener(async (message) => {
-    console.log("Message from server:", message);
-
     try {
       await messageHandler.handleDecodedMessage(message);
     } catch (error) {
       console.error("Error handling message:", error);
       if (error instanceof Error) {
-        await wsClient.sendErrorToServer(message.correlationId, error.message);
+        await wsClient
+          .sendErrorToServer(message.correlationId, error.message)
+          .catch((sendError) => {
+            console.error("Could not send the error to the server:", sendError);
+          });
       }
     }
   });
@@ -38,7 +40,7 @@ function initClient(port: number, secret: string): WebsocketClient {
 // stop working right away.
 function followSecretChanges(clients: WebsocketClient[]) {
   browser.storage.onChanged.addListener((changes) => {
-    const secret = changes.config?.newValue?.secret;
+    const secret = changes.secret?.newValue;
     if (secret) {
       clients.forEach((client) => client.setSecret(secret));
     }
@@ -71,21 +73,19 @@ function initCaptureConsentTracking() {
 }
 
 async function initExtension() {
-  let config = await getConfig();
-  if (!config.secret) {
+  let secret = await getSecret();
+  if (!secret) {
     console.log("No secret found, generating new one");
     await generateSecret();
     // Open the options page to allow the user to view the config:
     await browser.runtime.openOptionsPage();
-    config = await getConfig();
+    secret = await getSecret();
   }
-  return config;
+  return secret;
 }
 
 initExtension()
-  .then(async (config) => {
-    const secret = config.secret;
-
+  .then(async (secret) => {
     if (!secret) {
       console.error("Secret not found in storage - reinstall extension");
       return;

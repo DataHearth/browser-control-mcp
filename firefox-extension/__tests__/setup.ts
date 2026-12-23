@@ -1,5 +1,41 @@
 // Jest setup file for browser API mocking
 
+type StorageChanges = Record<string, browser.storage.StorageChange>;
+
+// The storage of the extension: tests can fill and inspect it directly
+let stored: Record<string, any> = {};
+const storageListeners: ((changes: StorageChanges, area: string) => void)[] =
+  [];
+const locks = new Map<string, Promise<unknown>>();
+
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+
+const readStorage = async (keys?: string | string[] | null) =>
+  copy(
+    Object.fromEntries(
+      Object.entries(stored).filter(
+        ([key]) => keys == null || [keys].flat().includes(key)
+      )
+    )
+  );
+
+const writeStorage = async (values: Record<string, unknown>) => {
+  const changes: StorageChanges = {};
+  for (const [key, newValue] of Object.entries(copy(values))) {
+    changes[key] = { oldValue: stored[key], newValue };
+    stored[key] = newValue;
+  }
+  storageListeners.forEach((listener) => listener(changes, "local"));
+};
+
+const removeFromStorage = async (keys: string | string[]) => {
+  [keys].flat().forEach((key) => delete stored[key]);
+};
+
+function setStorage(values: Record<string, unknown>) {
+  stored = copy(values);
+}
+
 // Mock the browser API completely
 const mockBrowser = {
   tabs: {
@@ -34,6 +70,11 @@ const mockBrowser = {
     local: {
       get: jest.fn(),
       set: jest.fn(),
+      remove: jest.fn(),
+    },
+    onChanged: {
+      addListener: (listener: (typeof storageListeners)[number]) =>
+        storageListeners.push(listener),
     },
   },
   permissions: {
@@ -41,6 +82,7 @@ const mockBrowser = {
   },
   runtime: {
     getURL: jest.fn(),
+    openOptionsPage: jest.fn(),
   },
 };
 
@@ -51,5 +93,30 @@ Object.defineProperty(global, "browser", {
   configurable: true,
 });
 
+// jsdom has no Web Locks: exclusive locks, granted in the order of the requests
+Object.defineProperty(navigator, "locks", {
+  value: {
+    request: (name: string, callback: () => Promise<unknown>) => {
+      const result = (locks.get(name) ?? Promise.resolve()).then(callback);
+      locks.set(
+        name,
+        result.catch(() => {})
+      );
+      return result;
+    },
+  },
+});
+
+beforeEach(() => {
+  setStorage({});
+  storageListeners.length = 0;
+  locks.clear();
+  mockBrowser.storage.local.get.mockReset().mockImplementation(readStorage);
+  mockBrowser.storage.local.set.mockReset().mockImplementation(writeStorage);
+  mockBrowser.storage.local.remove
+    .mockReset()
+    .mockImplementation(removeFromStorage);
+});
+
 // Export for use in tests
-export { mockBrowser };
+export { mockBrowser, readStorage, setStorage, writeStorage };
