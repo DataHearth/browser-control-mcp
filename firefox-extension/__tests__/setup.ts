@@ -32,8 +32,8 @@ const mockBrowser = {
   },
   storage: {
     local: {
-        get: jest.fn(),
-        set: jest.fn(),
+      get: jest.fn(),
+      set: jest.fn(),
     },
   },
   permissions: {
@@ -45,7 +45,7 @@ const mockBrowser = {
 };
 
 // Override the global browser object
-Object.defineProperty(global, 'browser', {
+Object.defineProperty(global, "browser", {
   value: mockBrowser,
   writable: true,
   configurable: true,

@@ -18,43 +18,45 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
     id: "open-browser-tab",
     name: "Open Browser Tab",
-    description: "Allows the MCP server to open new browser tabs"
+    description: "Allows the MCP server to open new browser tabs",
   },
   {
     id: "close-browser-tabs",
     name: "Close Browser Tabs",
-    description: "Allows the MCP server to close browser tabs"
+    description: "Allows the MCP server to close browser tabs",
   },
   {
     id: "get-list-of-open-tabs",
     name: "Get List of Open Tabs",
-    description: "Allows the MCP server to get a list of all open tabs"
+    description: "Allows the MCP server to get a list of all open tabs",
   },
   {
     id: "get-recent-browser-history",
     name: "Get Recent Browser History",
-    description: "Allows the MCP server to access your recent browsing history"
+    description: "Allows the MCP server to access your recent browsing history",
   },
   {
     id: "get-tab-web-content",
     name: "Get Tab Web Content",
-    description: "Allows the MCP server to read the content of web pages"
+    description: "Allows the MCP server to read the content of web pages",
   },
   {
     id: "reorder-browser-tabs",
     name: "Reorder/Group Browser Tabs",
-    description: "Allows the MCP server to reorder/group your browser tabs"
+    description: "Allows the MCP server to reorder/group your browser tabs",
   },
   {
     id: "find-highlight-in-browser-tab",
     name: "Find and Highlight in Browser Tab",
-    description: "Allows the MCP server to search for and highlight text in web pages"
+    description:
+      "Allows the MCP server to search for and highlight text in web pages",
   },
   {
     id: "capture-tab-screenshot",
     name: "Capture Tab Screenshot",
-    description: "Allows the MCP server to capture a screenshot of a tab, after you authorize that tab with the toolbar button"
-  }
+    description:
+      "Allows the MCP server to capture a screenshot of a tab, after you authorize that tab with the toolbar button",
+  },
 ];
 
 // Map command names to tool IDs
@@ -97,7 +99,7 @@ export interface ExtensionConfig {
  */
 export function getDefaultToolSettings(): ToolSettings {
   const settings: ToolSettings = {};
-  AVAILABLE_TOOLS.forEach(tool => {
+  AVAILABLE_TOOLS.forEach((tool) => {
     settings[tool.id] = true;
   });
   return settings;
@@ -110,7 +112,7 @@ export function getDefaultToolSettings(): ToolSettings {
 export async function getConfig(): Promise<ExtensionConfig> {
   const configObj = await browser.storage.local.get("config");
   const config: ExtensionConfig = configObj.config || { secret: "" };
-  
+
   // Initialize toolSettings if it doesn't exist
   if (!config.toolSettings) {
     config.toolSettings = getDefaultToolSettings();
@@ -119,7 +121,7 @@ export async function getConfig(): Promise<ExtensionConfig> {
   if (!config.ports) {
     config.ports = [DEFAULT_WS_PORT];
   }
-  
+
   return config;
 }
 
@@ -168,7 +170,9 @@ export async function isToolEnabled(toolId: string): Promise<boolean> {
  * @param command The command to check
  * @returns A Promise that resolves with true if the command is allowed, false otherwise
  */
-export async function isCommandAllowed(command: ServerMessageRequest["cmd"]): Promise<boolean> {
+export async function isCommandAllowed(
+  command: ServerMessageRequest["cmd"]
+): Promise<boolean> {
   const toolId = COMMAND_TO_TOOL_ID[command];
   if (!toolId) {
     console.error(`Unknown command: ${command}`);
@@ -183,15 +187,18 @@ export async function isCommandAllowed(command: ServerMessageRequest["cmd"]): Pr
  * @param enabled Whether the tool should be enabled
  * @returns A Promise that resolves when the setting is saved
  */
-export async function setToolEnabled(toolId: string, enabled: boolean): Promise<void> {
+export async function setToolEnabled(
+  toolId: string,
+  enabled: boolean
+): Promise<void> {
   const config = await getConfig();
-  
+
   // Update the setting
   if (!config.toolSettings) {
     config.toolSettings = getDefaultToolSettings();
   }
   config.toolSettings[toolId] = enabled;
-  
+
   // Save back to storage
   await saveConfig(config);
 }
@@ -235,14 +242,15 @@ export async function isDomainInDenyList(url: string): Promise<boolean> {
     // Extract the domain from the URL
     const urlObj = new URL(url);
     const domain = urlObj.hostname;
-    
+
     // Get the deny list
     const denyList = await getDomainDenyList();
-    
+
     // Check if the domain is in the deny list
-    return denyList.some(deniedDomain => 
-      domain.toLowerCase() === deniedDomain.toLowerCase() || 
-      domain.toLowerCase().endsWith(`.${deniedDomain.toLowerCase()}`)
+    return denyList.some(
+      (deniedDomain) =>
+        domain.toLowerCase() === deniedDomain.toLowerCase() ||
+        domain.toLowerCase().endsWith(`.${deniedDomain.toLowerCase()}`)
     );
   } catch (error) {
     console.error(`Error checking domain in deny list: ${error}`);
@@ -278,19 +286,19 @@ export async function setPorts(ports: number[]): Promise<void> {
  */
 export async function addAuditLogEntry(entry: AuditLogEntry): Promise<void> {
   const config = await getConfig();
-  
+
   if (!config.auditLog) {
     config.auditLog = [];
   }
-  
+
   // Add the new entry at the beginning
   config.auditLog.unshift(entry);
-  
+
   // Keep only the last AUDIT_LOG_SIZE_LIMIT entries
   if (config.auditLog.length > AUDIT_LOG_SIZE_LIMIT) {
     config.auditLog = config.auditLog.slice(0, AUDIT_LOG_SIZE_LIMIT);
   }
-  
+
   await saveConfig(config);
 }
 
@@ -319,6 +327,6 @@ export async function clearAuditLog(): Promise<void> {
  * @returns The tool name or the tool ID if not found
  */
 export function getToolNameById(toolId: string): string {
-  const tool = AVAILABLE_TOOLS.find(t => t.id === toolId);
+  const tool = AVAILABLE_TOOLS.find((t) => t.id === toolId);
   return tool ? tool.name : toolId;
 }

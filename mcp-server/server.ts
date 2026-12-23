@@ -51,8 +51,16 @@ mcpServer.tool(
   "get-list-of-open-tabs",
   "Get the list of open tabs in the user's browser. Use offset and limit parameters for pagination when there are many tabs.",
   {
-    offset: z.number().int().min(0).default(0).describe("Starting index for pagination (0-based, must be >= 0)"),
-    limit: z.number().default(100).describe("Maximum number of tabs to return (default: 100, max: 500)"),
+    offset: z
+      .number()
+      .int()
+      .min(0)
+      .default(0)
+      .describe("Starting index for pagination (0-based, must be >= 0)"),
+    limit: z
+      .number()
+      .default(100)
+      .describe("Maximum number of tabs to return (default: 100, max: 500)"),
   },
   async ({ offset, limit }) => {
     // Validate and cap the limit
@@ -68,7 +76,7 @@ mcpServer.tool(
     // Add pagination info as the first content item
     const paginationInfo = {
       type: "text" as const,
-      text: `Showing tabs ${offset + 1}-${offset + paginatedTabs.length} of ${totalTabs} total tabs${hasMore ? ` (use offset=${offset + effectiveLimit} to see more)` : ''}`,
+      text: `Showing tabs ${offset + 1}-${offset + paginatedTabs.length} of ${totalTabs} total tabs${hasMore ? ` (use offset=${offset + effectiveLimit} to see more)` : ""}`,
     };
 
     const tabContent = paginatedTabs.map((tab) => {
@@ -93,9 +101,8 @@ mcpServer.tool(
   "Get the list of recent browser history (to get all, don't use searchQuery)",
   { searchQuery: z.string().optional() },
   async ({ searchQuery }) => {
-    const browserHistory = await browserApi.getBrowserRecentHistory(
-      searchQuery
-    );
+    const browserHistory =
+      await browserApi.getBrowserRecentHistory(searchQuery);
     if (browserHistory.length > 0) {
       return {
         content: browserHistory.map((item) => {
@@ -247,7 +254,9 @@ mcpServer.tool(
     format: z
       .enum(["jpeg", "png"])
       .default("jpeg")
-      .describe("Use png only when exact pixel fidelity matters, as it is much larger"),
+      .describe(
+        "Use png only when exact pixel fidelity matters, as it is much larger"
+      ),
     quality: z
       .number()
       .int()
@@ -260,7 +269,9 @@ mcpServer.tool(
       .min(0.1)
       .max(2)
       .default(1)
-      .describe("Image scale relative to CSS pixels, lower values produce smaller images"),
+      .describe(
+        "Image scale relative to CSS pixels, lower values produce smaller images"
+      ),
   },
   async ({ tabId, format, quality, scale }) => {
     const screenshot = await browserApi.captureScreenshot(

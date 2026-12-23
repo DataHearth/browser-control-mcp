@@ -57,7 +57,9 @@ export class BrowserAPI {
     // and IPv4 connect attempts get refused. Listening on 127.0.0.1 *and* ::1 keeps
     // the server loopback-only (unlike "::"/"0.0.0.0", which would expose external
     // interfaces), while accepting both IPv4 and IPv6 clients.
-    const hosts = process.env.CONTAINERIZED ? ["0.0.0.0"] : ["127.0.0.1", "::1"];
+    const hosts = process.env.CONTAINERIZED
+      ? ["0.0.0.0"]
+      : ["127.0.0.1", "::1"];
 
     for (const host of hosts) {
       const wsServer = new WebSocket.Server({ host, port });
@@ -74,7 +76,9 @@ export class BrowserAPI {
             this.handleExtensionError(decoded);
             return;
           }
-          const signature = this.createSignature(JSON.stringify(decoded.payload));
+          const signature = this.createSignature(
+            JSON.stringify(decoded.payload)
+          );
           if (signature !== decoded.signature) {
             console.error("Invalid message signature");
             return;

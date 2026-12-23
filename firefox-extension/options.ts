@@ -33,11 +33,21 @@ const domainStatusElement = document.getElementById(
   "domain-status"
 ) as HTMLDivElement;
 const portsInput = document.getElementById("ports-input") as HTMLInputElement;
-const savePortsButton = document.getElementById("save-ports") as HTMLButtonElement;
-const portsStatusElement = document.getElementById("ports-status") as HTMLDivElement;
-const auditLogContainer = document.getElementById("audit-log-container") as HTMLDivElement;
-const clearAuditLogButton = document.getElementById("clear-audit-log") as HTMLButtonElement;
-const auditLogStatusElement = document.getElementById("audit-log-status") as HTMLDivElement;
+const savePortsButton = document.getElementById(
+  "save-ports"
+) as HTMLButtonElement;
+const portsStatusElement = document.getElementById(
+  "ports-status"
+) as HTMLDivElement;
+const auditLogContainer = document.getElementById(
+  "audit-log-container"
+) as HTMLDivElement;
+const clearAuditLogButton = document.getElementById(
+  "clear-audit-log"
+) as HTMLButtonElement;
+const auditLogStatusElement = document.getElementById(
+  "audit-log-status"
+) as HTMLDivElement;
 
 /**
  * Loads the secret from storage and displays it
@@ -277,7 +287,9 @@ async function savePorts(event: MouseEvent) {
     for (const portStr of portStrings) {
       const port = parseInt(portStr, 10);
       if (isNaN(port) || port < 1 || port > 65535) {
-        throw new Error(`Invalid port number: ${portStr}. Ports must be between 1 and 65535.`);
+        throw new Error(
+          `Invalid port number: ${portStr}. Ports must be between 1 and 65535.`
+        );
       }
       ports.push(port);
     }
@@ -294,7 +306,8 @@ async function savePorts(event: MouseEvent) {
     browser.runtime.reload();
   } catch (error) {
     console.error("Error saving ports:", error);
-    portsStatusElement.textContent = error instanceof Error ? error.message : "Failed to save ports";
+    portsStatusElement.textContent =
+      error instanceof Error ? error.message : "Failed to save ports";
     portsStatusElement.style.color = "red";
     setTimeout(() => {
       portsStatusElement.textContent = "";
@@ -309,10 +322,10 @@ async function savePorts(event: MouseEvent) {
 async function loadAuditLog() {
   try {
     const auditLog = await getAuditLog();
-    
+
     // Clear existing content
     auditLogContainer.innerHTML = "";
-    
+
     if (auditLog.length === 0) {
       // Show empty state
       const emptyDiv = document.createElement("div");
@@ -321,43 +334,43 @@ async function loadAuditLog() {
       auditLogContainer.appendChild(emptyDiv);
       return;
     }
-    
+
     // Create table
     const table = document.createElement("table");
     table.className = "audit-log-table";
-    
+
     // Create header
     const thead = document.createElement("thead");
     const headerRow = document.createElement("tr");
-    
+
     const headers = ["Tool", "Timestamp", "Domain"];
-    headers.forEach(headerText => {
+    headers.forEach((headerText) => {
       const th = document.createElement("th");
       th.textContent = headerText;
       headerRow.appendChild(th);
     });
-    
+
     thead.appendChild(headerRow);
     table.appendChild(thead);
-    
+
     // Create body
     const tbody = document.createElement("tbody");
-    
-    auditLog.forEach(entry => {
+
+    auditLog.forEach((entry) => {
       const row = document.createElement("tr");
-      
+
       // Tool name
       const toolCell = document.createElement("td");
       toolCell.textContent = getToolNameById(entry.toolId);
       row.appendChild(toolCell);
-      
+
       // Timestamp
       const timestampCell = document.createElement("td");
       timestampCell.className = "audit-log-timestamp";
       const date = new Date(entry.timestamp);
       timestampCell.textContent = date.toLocaleString();
       row.appendChild(timestampCell);
-      
+
       // URL Domain
       const urlCell = document.createElement("td");
       urlCell.className = "audit-log-url";
@@ -374,16 +387,16 @@ async function loadAuditLog() {
         urlCell.textContent = "-";
       }
       row.appendChild(urlCell);
-      
+
       tbody.appendChild(row);
     });
-    
+
     table.appendChild(tbody);
     auditLogContainer.appendChild(table);
-    
   } catch (error) {
     console.error("Error loading audit log:", error);
-    auditLogContainer.innerHTML = '<div class="audit-log-empty">Error loading audit log. Please check console for details.</div>';
+    auditLogContainer.innerHTML =
+      '<div class="audit-log-empty">Error loading audit log. Please check console for details.</div>';
   }
 }
 
@@ -397,10 +410,10 @@ async function handleClearAuditLog(event: MouseEvent) {
 
   try {
     await clearAuditLog();
-    
+
     // Reload the audit log display
     await loadAuditLog();
-    
+
     // Show success message
     auditLogStatusElement.textContent = "Audit log cleared successfully!";
     auditLogStatusElement.style.color = "#4caf50";
@@ -447,16 +460,21 @@ function showPermissionRequest(url: string) {
   // Show the modal and hide the main content
   const modal = document.getElementById("permission-modal") as HTMLDivElement;
   const mainContent = document.getElementById("main-content") as HTMLDivElement;
-  const domainElement = document.getElementById("permission-domain") as HTMLDivElement;
+  const domainElement = document.getElementById(
+    "permission-domain"
+  ) as HTMLDivElement;
   const grantBtn = document.getElementById("grant-btn") as HTMLButtonElement;
   const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
-  const permissionText = document.getElementById("permission-text") as HTMLParagraphElement;
+  const permissionText = document.getElementById(
+    "permission-text"
+  ) as HTMLParagraphElement;
 
   // Set the domain in the modal
   domainElement.textContent = domain;
-  
+
   // Update permission text for URL permission
-  permissionText.textContent = "This will allow the extension to interact with pages on this domain as requested by the MCP server.";
+  permissionText.textContent =
+    "This will allow the extension to interact with pages on this domain as requested by the MCP server.";
 
   // Show modal and blur main content
   modal.classList.remove("hidden");
@@ -496,7 +514,7 @@ function showPermissionRequest(url: string) {
     handleGrant,
     handleCancel,
     grantBtn,
-    cancelBtn
+    cancelBtn,
   };
 }
 
@@ -504,16 +522,21 @@ function showGlobalPermissionRequest(permissions: string[]) {
   // Show the modal and hide the main content
   const modal = document.getElementById("permission-modal") as HTMLDivElement;
   const mainContent = document.getElementById("main-content") as HTMLDivElement;
-  const domainElement = document.getElementById("permission-domain") as HTMLDivElement;
+  const domainElement = document.getElementById(
+    "permission-domain"
+  ) as HTMLDivElement;
   const grantBtn = document.getElementById("grant-btn") as HTMLButtonElement;
   const cancelBtn = document.getElementById("cancel-btn") as HTMLButtonElement;
-  const permissionText = document.getElementById("permission-text") as HTMLParagraphElement;
+  const permissionText = document.getElementById(
+    "permission-text"
+  ) as HTMLParagraphElement;
 
   // Set the permissions in the modal
   domainElement.textContent = permissions.join(", ");
-  
+
   // Update permission text for global permissions
-  permissionText.textContent = "This will allow the extension to use these browser capabilities as requested by the MCP server.";
+  permissionText.textContent =
+    "This will allow the extension to use these browser capabilities as requested by the MCP server.";
 
   // Show modal and blur main content
   modal.classList.remove("hidden");
@@ -523,7 +546,8 @@ function showGlobalPermissionRequest(permissions: string[]) {
   const handleGrant = async () => {
     try {
       const granted = await browser.permissions.request({
-        permissions: permissions as browser.permissions.Permissions["permissions"],
+        permissions:
+          permissions as browser.permissions.Permissions["permissions"],
       });
 
       if (granted) {
@@ -553,7 +577,7 @@ function showGlobalPermissionRequest(permissions: string[]) {
     handleGrant,
     handleCancel,
     grantBtn,
-    cancelBtn
+    cancelBtn,
   };
 }
 

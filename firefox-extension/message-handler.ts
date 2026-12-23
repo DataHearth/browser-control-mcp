@@ -1,6 +1,11 @@
 import type { ServerMessageRequest } from "@browser-control-mcp/common";
 import { WebsocketClient } from "./client";
-import { isCommandAllowed, isDomainInDenyList, COMMAND_TO_TOOL_ID, addAuditLogEntry } from "./extension-config";
+import {
+  isCommandAllowed,
+  isDomainInDenyList,
+  COMMAND_TO_TOOL_ID,
+  addAuditLogEntry,
+} from "./extension-config";
 import { hasCaptureConsent, markTabAsAwaitingConsent } from "./capture-consent";
 
 // Time to let a newly foregrounded tab paint before capturing it
@@ -93,9 +98,9 @@ export class MessageHandler {
       toolId,
       command: req.cmd,
       timestamp: Date.now(),
-      url: contextUrl
+      url: contextUrl,
     };
-    
+
     await addAuditLogEntry(auditEntry);
   }
 
@@ -432,7 +437,9 @@ function parseImageDataUrl(dataUrl: string): {
 } {
   const match = /^data:([^;,]+);base64,(.+)$/s.exec(dataUrl);
   if (!match) {
-    throw new Error("The browser returned a screenshot in an unexpected format");
+    throw new Error(
+      "The browser returned a screenshot in an unexpected format"
+    );
   }
   return { mimeType: match[1], imageData: match[2] };
 }
