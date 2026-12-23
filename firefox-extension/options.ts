@@ -15,8 +15,6 @@ import {
   getToolNameById,
 } from "./extension-config";
 
-const AUDIT_LOG_MESSAGE_CLASSES = "p-5 text-center text-neutral-500 italic";
-
 const secretDisplay = document.getElementById(
   "secret-display"
 ) as HTMLDivElement;
@@ -323,6 +321,16 @@ async function savePorts(event: MouseEvent) {
 }
 
 /**
+ * Replaces the audit log with a message
+ */
+function showAuditLogMessage(text: string) {
+  const message = document.createElement("div");
+  message.className = "p-5 text-center text-neutral-500 italic";
+  message.textContent = text;
+  auditLogContainer.replaceChildren(message);
+}
+
+/**
  * Loads the audit log from storage and displays it
  */
 async function loadAuditLog() {
@@ -334,10 +342,7 @@ async function loadAuditLog() {
 
     if (auditLog.length === 0) {
       // Show empty state
-      const emptyDiv = document.createElement("div");
-      emptyDiv.className = AUDIT_LOG_MESSAGE_CLASSES;
-      emptyDiv.textContent = "No tool usage recorded yet.";
-      auditLogContainer.appendChild(emptyDiv);
+      showAuditLogMessage("No tool usage recorded yet.");
       return;
     }
 
@@ -405,7 +410,9 @@ async function loadAuditLog() {
     auditLogContainer.appendChild(table);
   } catch (error) {
     console.error("Error loading audit log:", error);
-    auditLogContainer.innerHTML = `<div class="${AUDIT_LOG_MESSAGE_CLASSES}">Error loading audit log. Please check console for details.</div>`;
+    showAuditLogMessage(
+      "Error loading audit log. Please check console for details."
+    );
   }
 }
 
