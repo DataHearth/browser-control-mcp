@@ -1,0 +1,179 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: CI
+
+# Every push and pull request is checked. A push to main that passes and changes
+# the extension also has it signed by Mozilla, then replaces the package of the
+# one `edge` pre-release, whose tag moves to that commit.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Runs on main queue instead of being cancelled: one stopped while publishing
+# would leave the edge tag and its package on different commits.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      extension: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.extension == 'true' }}
+    defaults:
+      run:
+        shell: nix develop --command bash -euo pipefail {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each signature is a submission to Mozilla and an update for whoever
+      # runs edge: a push that leaves the extension alone makes neither.
+      - name: Detect extension changes
+        id: filter
+        if: github.event_name == 'push'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            extension:
+              - '.github/workflows/ci.yaml'
+              - 'common/**'
+              - 'firefox-extension/**'
+              - '!firefox-extension/__tests__/**'
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # 31.11.3
+
+      - name: Check the formatting
+        shell: bash
+        run: nix flake check --print-build-logs
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: |
+          (cd mcp-server && npx tsc --noEmit)
+          (cd firefox-extension && npx tsc --noEmit)
+
+      - name: Test
+        run: npm test --prefix firefox-extension
+
+      - name: Build
+        run: npm run build
+
+      # Mozilla signs a version once and Firefox updates to a higher one only,
+      # hence the run number as a fourth component. update_url is set here so
+      # that no other build follows edge.
+      - name: Package the extension
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          UPDATE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/edge/updates.json
+        run: |
+          cd firefox-extension
+          manifest=$(jq --arg run "$RUN_NUMBER" --arg url "$UPDATE_URL" \
+            '.version += "." + $run | .browser_specific_settings.gecko.update_url = $url' manifest.json)
+          printf '%s\n' "$manifest" > manifest.json
+          web-ext lint --self-hosted
+          web-ext build --filename extension.zip
+
+      - name: Upload the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension
+          path: firefox-extension/web-ext-artifacts/extension.zip
+          if-no-files-found: error
+
+  # Its own job: re-running a failed publication must not submit the same
+  # version again, which Mozilla refuses.
+  sign:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.check.outputs.extension == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@75c75c31ebece974e48ebc36b4ad125bd97bd97b # 31.11.3
+
+      - name: Download the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+          path: ${{ runner.temp }}/package
+
+      # Mozilla wants the sources of bundled code with every version.
+      - name: Sign the extension
+        shell: nix develop --command bash -euo pipefail {0}
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.WEB_EXT_API_KEY }}
+          WEB_EXT_API_SECRET: ${{ secrets.WEB_EXT_API_SECRET }}
+        run: |
+          unzip -q "$RUNNER_TEMP/package/extension.zip" -d "$RUNNER_TEMP/extension"
+          git archive --format=zip --output "$RUNNER_TEMP/source.zip" HEAD
+          web-ext sign --channel unlisted --source-dir "$RUNNER_TEMP/extension" \
+            --artifacts-dir "$RUNNER_TEMP/signed" --upload-source-code "$RUNNER_TEMP/source.zip"
+
+      - name: Write the update manifest
+        env:
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/download/edge
+        run: |
+          set -euo pipefail
+          mkdir edge
+          mv "$RUNNER_TEMP"/signed/*.xpi edge/browser-control-mcp-edge.xpi
+          hash=$(sha256sum edge/browser-control-mcp-edge.xpi | cut -d ' ' -f 1)
+          jq --arg link "$RELEASE_URL/browser-control-mcp-edge.xpi" --arg hash "sha256:$hash" \
+            '{addons: {(.browser_specific_settings.gecko.id): {updates: [{version, update_link: $link, update_hash: $hash}]}}}' \
+            "$RUNNER_TEMP/extension/manifest.json" > edge/updates.json
+          cat edge/updates.json
+
+      - name: Upload the signed package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edge
+          path: edge
+          if-no-files-found: error
+
+  edge:
+    needs: sign
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Download the signed package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: edge
+          path: edge
+
+      # updates.json goes last: it announces the hash of the package before it.
+      - name: Publish the edge pre-release
+        run: |
+          set -euo pipefail
+          notes="Build ${GITHUB_RUN_NUMBER} of main at ${GITHUB_SHA}, replaced whenever the extension changes on main.
+
+          Signed by Mozilla: open browser-control-mcp-edge.xpi in Firefox 140 or later. Firefox then follows this pre-release on its own."
+          if gh release view edge > /dev/null 2>&1; then
+            gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+            gh release edit edge --notes "$notes"
+          else
+            gh release create edge --target "$GITHUB_SHA" --prerelease --latest=false \
+              --title "Browser Control MCP edge" --notes "$notes"
+          fi
+          gh release upload edge edge/browser-control-mcp-edge.xpi --clobber
+          gh release upload edge edge/updates.json --clobber

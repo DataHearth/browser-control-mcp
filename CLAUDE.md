@@ -104,6 +104,10 @@ The extension generates a random secret key that must be configured in the MCP s
 - Extension requires user consent for accessing webpage content by default
 - `origin` is a fork of `upstream` (`eyalzh/browser-control-mcp`). Upstream uses no formatter, this fork does: when a sync conflicts, take the upstream side, reapply the fork's change, then run `nix fmt`
 
+### CI
+
+`.github/workflows/ci.yaml` checks every push and pull request inside the devShell. On `main`, when the extension changed, it then has it signed by Mozilla (unlisted channel, secrets `WEB_EXT_API_KEY` and `WEB_EXT_API_SECRET`), replaces `browser-control-mcp-edge.xpi` and `updates.json` in the single `edge` pre-release and moves the `edge` tag. Installed copies update from `updates.json`, so the add-on ID in `manifest.json` must not change. `firefox-extension/web-ext-config.cjs` lists what stays out of the package.
+
 ### Claude Code hooks
 
 `.claude/settings.json` wires two hooks on `Edit`/`Write`:
