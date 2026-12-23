@@ -4,31 +4,57 @@ function buf2hex(buffer: ArrayBuffer) {
     .join("");
 }
 
-export async function getMessageSignature(
-  message: string,
-  secretKey: string
-): Promise<string> {
+function hex2buf(hex: string) {
+  return Uint8Array.from(hex.match(/../g) ?? [], (byte) => parseInt(byte, 16));
+}
+
+async function importKey(
+  secretKey: string,
+  usage: "sign" | "verify"
+): Promise<CryptoKey> {
   if (secretKey.length === 0) {
     throw new Error("Secret key is empty");
   }
 
-  const encoder = new TextEncoder();
-  const keyData = encoder.encode(secretKey);
-  const messageData = encoder.encode(message);
-
-  const key = await crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "raw",
-    keyData,
+    new TextEncoder().encode(secretKey),
     { name: "HMAC", hash: "SHA-256" },
     false,
-    ["sign"]
+    [usage]
   );
+}
 
+export function createNonce(): string {
+  return buf2hex(crypto.getRandomValues(new Uint8Array(32)).buffer);
+}
+
+export async function getMessageSignature(
+  message: string,
+  secretKey: string
+): Promise<string> {
   const rawSignature = await crypto.subtle.sign(
     { name: "HMAC" },
-    key,
-    messageData
+    await importKey(secretKey, "sign"),
+    new TextEncoder().encode(message)
   );
 
   return buf2hex(rawSignature);
+}
+
+export async function verifyMessageSignature(
+  message: string,
+  signature: unknown,
+  secretKey: string
+): Promise<boolean> {
+  if (typeof signature !== "string" || !/^[a-f0-9]{64}$/.test(signature)) {
+    return false;
+  }
+
+  return crypto.subtle.verify(
+    { name: "HMAC" },
+    await importKey(secretKey, "verify"),
+    hex2buf(signature),
+    new TextEncoder().encode(message)
+  );
 }

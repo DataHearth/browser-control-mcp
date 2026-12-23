@@ -75,7 +75,9 @@ jobs:
           (cd firefox-extension && npx tsc --noEmit)
 
       - name: Test
-        run: npm test --prefix firefox-extension
+        run: |
+          npm test --prefix mcp-server
+          npm test --prefix firefox-extension
 
       - name: Build
         run: |

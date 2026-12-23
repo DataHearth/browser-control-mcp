@@ -7,6 +7,7 @@
   },
   "scripts": {
     "build": "tsc",
+    "test": "tsc -p tsconfig.test.json && node --test --test-timeout=10000 \"test-dist/tests/*.test.js\"",
     "start": "node dist/server.js",
     "pack-dxt": "npx --yes @anthropic-ai/dxt@0.2.6 pack"
   },

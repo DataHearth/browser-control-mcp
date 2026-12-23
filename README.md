@@ -44,7 +44,7 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 - It does not support web page modification, page interactions, or arbitrary scripting.
 - Reading webpage content requires the user's explicit consent in the browser for each domain. This is enforced at the extension's manifest level.
 - Screenshots require the user to authorize each individual tab by clicking the extension's toolbar button. The extension relies on the `activeTab` permission for this, so the authorization is enforced by Firefox itself and expires when the tab navigates or closes. The extension never requests broad host permissions for screenshots.
-- It uses a local-only connection with a shared secret between the MCP server and extension.
+- It uses a local-only connection between the MCP server and extension. Each side proves that it knows the shared secret, without sending it, before any command runs, and every message is signed. Connections from websites are refused. Messages are not encrypted.
 - No remote data collection or tracking.
 - It provides an extension-side audit log for tool calls and tool enable/disable configuration.
 - The extension includes no runtime third-party dependencies.
@@ -59,6 +59,10 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 2. Download the Claude Desktop extension: [browser-control-mcp.dxt](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.dxt). Open it or drag it into Claude Desktop's settings window, then make sure to enable it. This will only work with the latest versions of Claude Desktop, which does not update it: download it again for a new version.
 
 If you wish to install the MCP server locally, see the MCP configuration below.
+
+#### Updating
+
+Update the extension and the MCP server together: versions after 1.5.3 do not connect to 1.5.3 or older. Firefox updates the extension on its own, so if the tools report that the extension is not connected, update the MCP server (the Claude Desktop extension, the local build or the Docker image) and restart it.
 
 #### Edge builds
 
@@ -111,7 +115,7 @@ Replace `/path/to/repo` with the correct path.
 
 Set the EXTENSION_SECRET to the value shown on the extension's preferences page in Firefox (you can access it at `about:addons`). The MCP server uses the first free port from 8089 to 8098 to communicate with the extension, which finds it on its own: up to ten MCP clients can share the browser. To force a port, set the EXTENSION_PORT environment variable. If it is outside that range, add it on the preferences page as well.
 
-It might take a few seconds for the MCP server to connect to the extension.
+It might take a few seconds for the MCP server to connect to the extension, or about half a minute after a failed attempt.
 
 ##### Configure the MCP server with Docker
 
@@ -121,7 +125,7 @@ Alternatively, you can use a Docker-based configuration. To do so, build the mcp
 docker build -t browser-control-mcp .
 ```
 
-and use the following mcpServers configuration:
+and use the configuration below. The port must be the same on both sides of the mapping, because the handshake covers it: for another one, such as 8090, use `127.0.0.1:8090:8090` and add `-e EXTENSION_PORT=8090`.
 
 ```json
 {

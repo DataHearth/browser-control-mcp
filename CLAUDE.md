@@ -8,7 +8,7 @@ The Taskfile holds every command; `task` lists them. The toolchain (`task`, Node
 
 - `task build` (`build:server`, `build:extension`): installs the dependencies when a lockfile changed, and skips what is up to date
 - `task check`: everything CI must pass (`fmt:check`, `typecheck`, `test`, `lint`). esbuild does not check types, so the build passes without `typecheck`
-- `task test -- -t "capture-screenshot"`: the tests matching a name
+- `task test -- -t "capture-screenshot"`: all the server's tests, then the extension's that match a name
 - `task fmt`: treefmt, so Biome (TS/JS/JSON/CSS), Prettier (HTML/Markdown/YAML), shfmt, dockerfmt, nixfmt. `nix flake check` fails when a file is not formatted
 - `task dev`: the extension in a throwaway Firefox profile
 - `task pack` (`pack:extension`, `pack:dxt`): the unsigned packages
@@ -43,7 +43,19 @@ This is a monorepo with three main components:
 
 ### Authentication
 
-The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`.
+The extension generates a random secret key that must be configured in the MCP server's environment as `EXTENSION_SECRET`. It is never sent. All signatures are HMAC-SHA256 over a JSON array that starts with the protocol name:
+
+1. The server sends a `challenge` with its nonce
+2. The extension answers `authenticate`, with its own nonce and a signature over the port and both nonces
+3. The server answers `ready`, with its signature over the same values
+
+Then every message, errors included, is signed with its direction, both nonces and a sequence number; an invalid one closes the connection. The port keeps a program on another port from relaying the handshake, so a Docker mapping must use the same port on both sides. A server serves one extension at a time and refuses the `Origin` of websites.
+
+The protocol constants are declared twice, in `mcp-server/browser-api.ts` and `firefox-extension/client.ts`. A change to the protocol must raise its version in both, and users must then update the extension and the server together.
+
+### Settings storage
+
+`firefox-extension/extension-config.ts` stores each setting under its own key of `browser.storage.local` (`secret`, `ports`, `domainDenyList`, `auditLog`, `toolEnabled:<tool id>`), so that the background and options pages do not overwrite each other's changes. Read and write through its functions: they first migrate the single `config` object used up to 1.5.3, which older versions cannot read back. `enabledByDefault` in `AVAILABLE_TOOLS` applies until the user sets the toggle.
 
 ### Ports
 
@@ -54,7 +66,7 @@ A server takes the first free port of `WS_PORT_RANGE` (8089 to 8098), and the ex
 - Uses esbuild for extension bundling
 - The options page is styled with Tailwind CSS v4: utilities in `options.html` and `options.ts`, shared components in `options.css`, built to `dist/options.css` by `npm run build`. No inline styles; `options.ts` marks errors with `data-error`. It shows inside `about:addons`: colors derive from the text color to follow the theme, and `browser_style` is off because Firefox's own sheet would override Tailwind's layers
 - TypeScript throughout with shared interfaces
-- Jest for testing (extension only)
+- Tests: Jest in `firefox-extension/__tests__`, Node's test runner in `mcp-server/tests` (compiled to `test-dist/` by `npm test`, kept out of `dist/` and of the DXT)
 - Nx for monorepo management
 - Extension requires user consent for accessing webpage content by default
 - `origin` is a fork of `upstream` (`eyalzh/browser-control-mcp`). Upstream uses no formatter, this fork does: when a sync conflicts, take the upstream side, reapply the fork's change, then run `nix fmt`

@@ -68,10 +68,11 @@ tasks:
     interactive: true
 
   test:
-    desc: Run the extension's tests (some of them - task test -- -t "capture-screenshot")
-    deps: [install:extension]
-    dir: firefox-extension
-    cmd: npx jest {{.CLI_ARGS}}
+    desc: Run the tests of both packages (some of the extension's - task test -- -t "capture-screenshot")
+    deps: [install]
+    cmds:
+      - cd mcp-server && npm test
+      - cd firefox-extension && npx jest {{.CLI_ARGS}}
 
   typecheck:
     desc: Type-check both packages (esbuild does not, so the build passes without this)
@@ -131,7 +132,7 @@ tasks:
 
   clean:
     desc: Remove build output and packages
-    cmd: rm -rf .task mcp-server/dist mcp-server/*.dxt firefox-extension/dist firefox-extension/web-ext-artifacts
+    cmd: rm -rf .task mcp-server/dist mcp-server/test-dist mcp-server/*.dxt firefox-extension/dist firefox-extension/web-ext-artifacts
 
   # One revision cut from a fresh main@origin, never from @, which would seal the
   # working copy into the release. jj snapshots the edits on the bookmark move.

@@ -11,6 +11,8 @@ import type {
 } from "@browser-control-mcp/common";
 import * as crypto from "crypto";
 import { once } from "events";
+import type { IncomingMessage } from "http";
+import type { Socket } from "net";
 
 // The extension looks for servers on these ports: keep equal to WS_PORT_RANGE in
 // firefox-extension/extension-config.ts.
@@ -20,16 +22,43 @@ const EXTENSION_RESPONSE_TIMEOUT_MS = 1000;
 // payload orders of magnitude larger than the other responses.
 const SCREENSHOT_RESPONSE_TIMEOUT_MS = 10000;
 
+// Keep these equal to their counterparts in firefox-extension/client.ts.
+const PROTOCOL = "browser-control-mcp:v2";
+const PROTOCOL_VERSION = 2;
+const MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+// What a connection may use before it proves that it knows the secret
+const HANDSHAKE_TIMEOUT_MS = 5000;
+const MAX_HANDSHAKE_BYTES = 4 * 1024;
+const MAX_PENDING_CONNECTIONS = 8;
+const REFUSAL_LOG_INTERVAL_MS = 60000;
+
+const NOT_CONNECTED_MESSAGE =
+  "The Firefox extension is not connected. Check that Firefox is running with the extension " +
+  "enabled, that the extension and the MCP server have the same version, and that " +
+  "EXTENSION_SECRET matches the secret key on the extension's options page.";
+
+// The one connection that completed the handshake
+interface ExtensionPeer {
+  connection: WebSocket;
+  nonce: string;
+  sent: number;
+  received: number;
+}
+
 interface ExtensionRequestResolver<T extends ExtensionMessage["resource"]> {
   resource: T;
   resolve: (value: Extract<ExtensionMessage, { resource: T }>) => void;
-  reject: (reason?: string) => void;
+  reject: (reason: Error) => void;
+  timer: NodeJS.Timeout;
 }
 
 export class BrowserAPI {
-  private ws: WebSocket | null = null;
+  private peer: ExtensionPeer | null = null;
+  private pendingConnections: Set<WebSocket> = new Set();
   private wsServers: WebSocket.Server[] = [];
   private sharedSecret: string | null = null;
+  private lastRefusalLog = -Infinity;
 
   // Map to persist the request to the extension. It maps the request correlationId
   // to a resolver, fulfulling a promise created when sending a message to the extension.
@@ -73,9 +102,15 @@ export class BrowserAPI {
   // check itself: servers that start together would all find the same port free.
   private async listen(hosts: string[], port: number): Promise<boolean> {
     for (const host of hosts) {
-      const wsServer = new WebSocket.Server({ host, port });
-      wsServer.on("connection", (connection) =>
-        this.handleConnection(connection, port)
+      const wsServer = new WebSocket.Server({
+        host,
+        port,
+        maxPayload: MAX_MESSAGE_BYTES,
+        verifyClient: ({ req }: { req: IncomingMessage }) =>
+          isExtensionOrigin(req.headers.origin) && !this.isExtensionConnected(),
+      });
+      wsServer.on("connection", (connection, request) =>
+        this.handleConnection(connection, request.socket)
       );
       try {
         await once(wsServer, "listening");
@@ -97,27 +132,167 @@ export class BrowserAPI {
     return this.wsServers.length > 0;
   }
 
-  private handleConnection(connection: WebSocket, port: number) {
-    this.ws = connection;
+  private handleConnection(connection: WebSocket, socket: Socket) {
+    const nonce = crypto.randomBytes(32).toString("hex");
+    const port = socket.localPort;
+    const refuse = () => {
+      this.logRefusal();
+      connection.terminate();
+    };
+    const timer = setTimeout(refuse, HANDSHAKE_TIMEOUT_MS);
+    // maxPayload applies to the whole server, and has to let screenshots through
+    let handshakeBytes = 0;
+    const limitHandshakeBytes = (chunk: Buffer) => {
+      handshakeBytes += chunk.length;
+      if (handshakeBytes > MAX_HANDSHAKE_BYTES) {
+        refuse();
+      }
+    };
+    socket.on("data", limitHandshakeBytes);
 
-    console.error("WebSocket connection established on port", port);
+    // Refusing the new connection instead would let idle ones keep the extension out
+    if (this.pendingConnections.size >= MAX_PENDING_CONNECTIONS) {
+      const [oldest] = this.pendingConnections;
+      this.pendingConnections.delete(oldest);
+      oldest.terminate();
+    }
+    this.pendingConnections.add(connection);
 
-    this.ws.on("message", (message) => {
-      const decoded = JSON.parse(message.toString());
-      if (isErrorMessage(decoded)) {
-        this.handleExtensionError(decoded);
+    const endHandshake = () => {
+      clearTimeout(timer);
+      socket.off("data", limitHandshakeBytes);
+      this.pendingConnections.delete(connection);
+    };
+
+    connection.on("message", (message) => {
+      // Frames that were already received are still emitted after terminate()
+      if (connection.readyState !== WebSocket.OPEN) {
         return;
       }
-      const signature = this.createSignature(JSON.stringify(decoded.payload));
-      if (signature !== decoded.signature) {
-        console.error("Invalid message signature");
-        return;
+      try {
+        const frame = JSON.parse(message.toString());
+        if (this.peer?.connection === connection) {
+          this.handlePeerFrame(this.peer, frame);
+        } else {
+          this.authenticate(connection, port, nonce, frame);
+          endHandshake();
+        }
+      } catch {
+        // The error stays out of the log: those of JSON.parse quote the message
+        refuse();
       }
-      this.handleDecodedExtensionMessage(decoded.payload);
     });
+    connection.on("close", () => {
+      endHandshake();
+      if (this.peer?.connection === connection) {
+        this.detachPeer();
+      }
+    });
+    // Without a listener, a malformed or oversized frame would end the process
+    connection.on("error", () => connection.terminate());
+
+    connection.send(
+      JSON.stringify({ type: "challenge", version: PROTOCOL_VERSION, nonce })
+    );
+  }
+
+  // Both proofs cover the port: a program listening on another one could otherwise relay
+  // them between the extension and this server, then read everything they exchange.
+  private authenticate(
+    connection: WebSocket,
+    port: number | undefined,
+    nonce: string,
+    frame: any
+  ) {
+    const { type, clientNonce, signature } = frame;
+    if (
+      this.isExtensionConnected() ||
+      type !== "authenticate" ||
+      frame.nonce !== nonce ||
+      typeof clientNonce !== "string" ||
+      !/^[a-f0-9]{64}$/.test(clientNonce) ||
+      !this.verifySignature(
+        [PROTOCOL, "authenticate", "extension", port, nonce, clientNonce],
+        signature
+      )
+    ) {
+      throw new Error("Authentication failed");
+    }
+
+    // The previous peer may be closing, its "close" event still to come
+    this.detachPeer();
+    this.peer = {
+      connection,
+      nonce: `${nonce}:${clientNonce}`,
+      sent: 0,
+      received: 0,
+    };
+    connection.send(
+      JSON.stringify({
+        type: "ready",
+        nonce,
+        clientNonce,
+        signature: this.createSignature([
+          PROTOCOL,
+          "authenticate",
+          "server",
+          port,
+          nonce,
+          clientNonce,
+        ]),
+      })
+    );
+    console.error("Firefox extension connected");
+  }
+
+  private handlePeerFrame(peer: ExtensionPeer, frame: any) {
+    const { type, sequence, payload, signature } = frame;
+    if (
+      type !== "message" ||
+      sequence !== peer.received + 1 ||
+      !this.verifySignature(
+        [PROTOCOL, "message", "extension", peer.nonce, sequence, payload],
+        signature
+      )
+    ) {
+      throw new Error("Invalid message signature or sequence");
+    }
+    peer.received = sequence;
+
+    if (isErrorMessage(payload)) {
+      this.handleExtensionError(payload);
+    } else {
+      this.handleDecodedExtensionMessage(payload);
+    }
+  }
+
+  private logRefusal() {
+    const now = Date.now();
+    if (now - this.lastRefusalLog < REFUSAL_LOG_INTERVAL_MS) {
+      return;
+    }
+    this.lastRefusalLog = now;
+    console.error(
+      "Closed a connection that did not follow the protocol. If it was the Firefox " +
+        "extension, check that both versions are the same and that EXTENSION_SECRET is up to date."
+    );
+  }
+
+  private isExtensionConnected(): boolean {
+    return this.peer?.connection.readyState === WebSocket.OPEN;
+  }
+
+  private detachPeer() {
+    this.peer = null;
+    for (const { reject, timer } of this.extensionRequestMap.values()) {
+      clearTimeout(timer);
+      reject(new Error("The Firefox extension disconnected before answering"));
+    }
+    this.extensionRequestMap.clear();
   }
 
   close() {
+    this.detachPeer();
     for (const wsServer of this.wsServers) {
       wsServer.clients.forEach((client) => client.terminate());
       wsServer.close();
@@ -126,7 +301,8 @@ export class BrowserAPI {
   }
 
   getSelectedPort() {
-    return this.wsServers[0]?.options.port;
+    const address = this.wsServers[0]?.address();
+    return typeof address === "object" ? address?.port : undefined;
   }
 
   async openTab(url: string): Promise<number | undefined> {
@@ -236,51 +412,76 @@ export class BrowserAPI {
     );
   }
 
-  private createSignature(payload: string): string {
+  private createSignature(parts: unknown[]): string {
     if (!this.sharedSecret) {
       throw new Error("Shared secret not initialized");
     }
     const hmac = crypto.createHmac("sha256", this.sharedSecret);
-    hmac.update(payload);
+    hmac.update(JSON.stringify(parts));
     return hmac.digest("hex");
   }
 
+  private verifySignature(parts: unknown[], signature: unknown): boolean {
+    return (
+      typeof signature === "string" &&
+      /^[a-f0-9]{64}$/.test(signature) &&
+      crypto.timingSafeEqual(
+        Buffer.from(signature, "hex"),
+        Buffer.from(this.createSignature(parts), "hex")
+      )
+    );
+  }
+
   private sendMessageToExtension(message: ServerMessage): string {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-      throw new Error("WebSocket is not open");
+    const peer = this.peer;
+    if (!peer || !this.isExtensionConnected()) {
+      throw new Error(NOT_CONNECTED_MESSAGE);
     }
 
-    const correlationId = Math.random().toString(36).substring(2);
-    const req: ServerMessageRequest = { ...message, correlationId };
-    const payload = JSON.stringify(req);
-    const signature = this.createSignature(payload);
-    const signedMessage = {
-      payload: req,
-      signature: signature,
-    };
+    const correlationId = crypto.randomUUID();
+    const payload: ServerMessageRequest = { ...message, correlationId };
+    const sequence = ++peer.sent;
+    const signature = this.createSignature([
+      PROTOCOL,
+      "message",
+      "server",
+      peer.nonce,
+      sequence,
+      payload,
+    ]);
 
     // Send the signed message to the extension
-    this.ws.send(JSON.stringify(signedMessage));
+    peer.connection.send(
+      JSON.stringify({ type: "message", sequence, payload, signature })
+    );
 
     return correlationId;
   }
 
   private handleDecodedExtensionMessage(decoded: ExtensionMessage) {
-    const { correlationId } = decoded;
-    const { resolve, resource } = this.extensionRequestMap.get(correlationId)!;
-    if (resource !== decoded.resource) {
-      console.error("Resource mismatch:", resource, decoded.resource);
+    const request = this.takeRequest(decoded.correlationId);
+    if (request && request.resource !== decoded.resource) {
+      request.reject(
+        new Error("The Firefox extension sent an unexpected response")
+      );
       return;
     }
-    this.extensionRequestMap.delete(correlationId);
-    resolve(decoded);
+    request?.resolve(decoded);
   }
 
-  private handleExtensionError(decoded: ExtensionError) {
-    const { correlationId, errorMessage } = decoded;
-    const { reject } = this.extensionRequestMap.get(correlationId)!;
+  private handleExtensionError({
+    correlationId,
+    errorMessage,
+  }: ExtensionError) {
+    this.takeRequest(correlationId)?.reject(new Error(errorMessage));
+  }
+
+  // Finds no request when the response comes after the timeout
+  private takeRequest(correlationId: string) {
+    const request = this.extensionRequestMap.get(correlationId);
+    clearTimeout(request?.timer);
     this.extensionRequestMap.delete(correlationId);
-    reject(errorMessage);
+    return request;
   }
 
   private async waitForResponse<T extends ExtensionMessage["resource"]>(
@@ -290,15 +491,16 @@ export class BrowserAPI {
   ): Promise<Extract<ExtensionMessage, { resource: T }>> {
     return new Promise<Extract<ExtensionMessage, { resource: T }>>(
       (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.extensionRequestMap.delete(correlationId);
+          reject(new Error("Timed out waiting for response"));
+        }, timeoutMs);
         this.extensionRequestMap.set(correlationId, {
           resolve: resolve as (value: ExtensionMessage) => void,
           resource,
           reject,
+          timer,
         });
-        setTimeout(() => {
-          this.extensionRequestMap.delete(correlationId);
-          reject("Timed out waiting for response");
-        }, timeoutMs);
       }
     );
   }
@@ -313,8 +515,12 @@ function readConfig() {
   };
 }
 
+// Browsers always send the origin of the page that opens a WebSocket: this keeps websites
+// away. Other local programs can send none, or lie, and are stopped by the handshake.
+function isExtensionOrigin(origin: string | undefined): boolean {
+  return origin === undefined || origin.startsWith("moz-extension://");
+}
+
 export function isErrorMessage(message: any): message is ExtensionError {
-  return (
-    message.errorMessage !== undefined && message.correlationId !== undefined
-  );
+  return message.resource === "error";
 }
