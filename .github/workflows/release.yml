@@ -7,6 +7,8 @@ on:
 jobs:
   build-and-upload:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout code
@@ -25,17 +27,15 @@ jobs:
         run: npm install --prefix mcp-server
 
       - name: Build MCP server package
-        run: cd mcp-server && npm run build && npm run pack-dxt
+        run: cd mcp-server && npm run build && npm prune --omit=dev && npm run pack-dxt
 
-      - name: Rename package file with version
-        run: |
-          cd mcp-server
-          mv mcp-server.dxt mcp-server-${{ github.event.release.tag_name }}.dxt
+      # No version in the name: the extension's options page links to
+      # releases/latest/download/browser-control-mcp.dxt.
+      - name: Name the package
+        run: mv mcp-server/mcp-server.dxt browser-control-mcp.dxt
 
       - name: Upload package to release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release upload ${{ github.event.release.tag_name }} \
-            ./mcp-server/mcp-server-${{ github.event.release.tag_name }}.dxt \
-            --clobber
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" browser-control-mcp.dxt --clobber

@@ -1,9 +1,10 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 name: CI
 
-# Every push and pull request is checked. A push to main that passes and changes
-# the extension also has it signed by Mozilla, then replaces the package of the
-# one `edge` pre-release, whose tag moves to that commit.
+# Every push and pull request is checked. A push to main that passes then
+# replaces, in the one `edge` pre-release, the packages it changed: the Firefox
+# extension, once Mozilla has signed it, and the MCP server's DXT for Claude
+# Desktop. The tag moves to that commit.
 on:
   push:
     branches: [main]
@@ -26,6 +27,7 @@ jobs:
       pull-requests: read
     outputs:
       extension: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.extension == 'true' }}
+      server: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true' }}
       nix: ${{ github.event_name == 'workflow_dispatch' || steps.filter.outputs.nix == 'true' }}
     steps:
       - name: Checkout
@@ -49,6 +51,10 @@ jobs:
               - 'common/**'
               - 'firefox-extension/**'
               - '!firefox-extension/__tests__/**'
+            server:
+              - '.github/workflows/ci.yaml'
+              - 'common/**'
+              - 'mcp-server/**'
             nix:
               - '**/*.nix'
               - 'flake.lock'
@@ -108,7 +114,29 @@ jobs:
           npx web-ext lint --self-hosted
           npx web-ext build --filename extension.zip
 
-      - name: Upload the package
+      # Last, as it drops the development dependencies from mcp-server: the DXT
+      # ships node_modules as it stands. The version is semver there.
+      - name: Package the MCP server
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          cd mcp-server
+          npm run build
+          npm prune --omit=dev
+          manifest=$(jq --arg run "$RUN_NUMBER" '.version += "-edge." + $run' manifest.json)
+          printf '%s\n' "$manifest" > manifest.json
+          npm run pack-dxt
+          mv mcp-server.dxt browser-control-mcp-edge.dxt
+
+      - name: Upload the DXT
+        if: github.event_name == 'workflow_dispatch' || steps.filter.outputs.server == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: edge-server
+          path: mcp-server/browser-control-mcp-edge.dxt
+          if-no-files-found: error
+
+      - name: Upload the unsigned extension
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extension
@@ -193,12 +221,16 @@ jobs:
       - name: Upload the signed package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: edge
+          name: edge-extension
           path: edge
           if-no-files-found: error
 
+  # A skipped `sign` is a push that left the extension alone.
   edge:
-    needs: sign
+    needs: [check, sign]
+    if: >-
+      !cancelled() && !failure() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+      && (needs.check.outputs.extension == 'true' || needs.check.outputs.server == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -206,25 +238,32 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Download the signed package
+      - name: Download the packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: edge
+          pattern: edge-*
+          merge-multiple: true
           path: edge
 
       # updates.json goes last: it announces the hash of the package before it.
       - name: Publish the edge pre-release
         run: |
           set -euo pipefail
-          notes="Build ${GITHUB_RUN_NUMBER} of main at ${GITHUB_SHA}, replaced whenever the extension changes on main.
+          notes="Latest build of main, at ${GITHUB_SHA}. Each file is replaced whenever its part changes.
 
-          Signed by Mozilla: open browser-control-mcp-edge.xpi in Firefox 140 or later. Firefox then follows this pre-release on its own."
+          - **browser-control-mcp-edge.xpi**: the Firefox extension, signed by Mozilla. Open it in Firefox 140 or later, which then follows this pre-release on its own.
+          - **browser-control-mcp-edge.dxt**: the MCP server for Claude Desktop. Open it, or drag it into the settings window. Claude Desktop does not update it: download it again."
           if gh release view edge > /dev/null 2>&1; then
             gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true > /dev/null
-            gh release edit edge --notes "$notes"
+            # --target: GitHub refuses the edit when the release still points at
+            # a commit whose workflows differ from the default branch's.
+            gh release edit edge --target "$GITHUB_SHA" --notes "$notes"
           else
             gh release create edge --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "Browser Control MCP edge" --notes "$notes"
           fi
-          gh release upload edge edge/browser-control-mcp-edge.xpi --clobber
-          gh release upload edge edge/updates.json --clobber
+          for file in browser-control-mcp-edge.dxt browser-control-mcp-edge.xpi updates.json; do
+            if [ -f "edge/$file" ]; then
+              gh release upload edge "edge/$file" --clobber
+            fi
+          done
