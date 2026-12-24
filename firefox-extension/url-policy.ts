@@ -43,7 +43,7 @@ function checkHostname(hostname: string): void {
   }
 }
 
-function isLoopbackHost(hostname: string): boolean {
+export function isLoopbackHost(hostname: string): boolean {
   return (
     ["localhost", "127.0.0.1", "[::1]"].includes(hostname) ||
     hostname.endsWith(".localhost")

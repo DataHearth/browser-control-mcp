@@ -282,10 +282,19 @@ describe("tools without a stored value", () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it("should all be enabled by default", async () => {
-    expect(new Set(Object.values(getDefaultToolSettings()))).toEqual(
-      new Set([true])
-    );
+  it("should be enabled, except those that act on pages", async () => {
+    const settings = getDefaultToolSettings();
+    const disabled = Object.keys(settings).filter((id) => !settings[id]);
+    expect(disabled).toEqual([
+      "click-page-element",
+      "type-in-page-element",
+      "select-page-options",
+      "press-page-key",
+      "scroll-page",
+    ]);
+    expect(
+      AVAILABLE_TOOLS.filter((tool) => tool.actsOnPages).map(({ id }) => id)
+    ).toEqual(disabled);
   });
 
   it.each([true, false])(
@@ -368,7 +377,9 @@ describe("background script", () => {
 
     expect(client.sendErrorToServer).toHaveBeenCalledWith(
       "id",
-      "Command 'open-tab' is disabled in extension settings"
+      expect.stringContaining(
+        "Command 'open-tab' is disabled in extension settings"
+      )
     );
     const logged = [console.log, console.error].flatMap(
       (log) => (log as jest.Mock).mock.calls

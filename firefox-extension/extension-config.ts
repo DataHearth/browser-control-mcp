@@ -17,7 +17,12 @@ export interface ToolInfo {
   // Applies until the user sets the toggle. False for a tool that needs an opt-in: an
   // update must not switch it on.
   enabledByDefault: boolean;
+  // Whether it sends events to pages: a site's permission then allows more than reading it
+  actsOnPages?: boolean;
 }
+
+const PAGE_ACTION_SCOPE =
+  "Only works in the tabs it opened, on the sites you granted access to, including those you already granted";
 
 export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
@@ -91,6 +96,41 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
       "Allows the MCP server to read the structure of web pages: headings, links, buttons and form fields with their values. The values of fields that a page marks as passwords, one-time codes or payment details are hidden",
     enabledByDefault: true,
   },
+  {
+    id: "click-page-element",
+    name: "Click Page Element",
+    description: `Allows the MCP server to click links, buttons and other elements of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "type-in-page-element",
+    name: "Type in Page Element",
+    description: `Allows the MCP server to fill in the text fields of web pages. Fields that a page marks as passwords, one-time codes or payment details are refused, except on this computer (localhost). ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "select-page-options",
+    name: "Select Page Options",
+    description: `Allows the MCP server to choose options in the lists of web pages. Lists that a page marks as payment details are refused, except on this computer (localhost). ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "press-page-key",
+    name: "Press Page Key",
+    description: `Allows the MCP server to press Enter, Escape, Space and the navigation keys in web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "scroll-page",
+    name: "Scroll Page",
+    description: `Allows the MCP server to scroll web pages. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
 ];
 
 // Map command names to tool IDs
@@ -107,6 +147,11 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "navigate-tab": "navigate-browser-tab",
   "resize-window": "resize-browser-window",
   "read-page": "read-page-elements",
+  "click-element": "click-page-element",
+  "type-text": "type-in-page-element",
+  "select-options": "select-page-options",
+  "press-key": "press-page-key",
+  "scroll-page": "scroll-page",
 };
 
 // Storage schema for tool settings

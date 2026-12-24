@@ -51,6 +51,7 @@ const mockBrowser = {
     goBack: jest.fn(),
     goForward: jest.fn(),
     reload: jest.fn(),
+    onCreated: { addListener: jest.fn(), removeListener: jest.fn() },
     onUpdated: { addListener: jest.fn(), removeListener: jest.fn() },
     onRemoved: { addListener: jest.fn(), removeListener: jest.fn() },
   },
@@ -90,6 +91,7 @@ const mockBrowser = {
   },
   runtime: {
     getURL: jest.fn(),
+    getManifest: jest.fn().mockReturnValue({}),
     openOptionsPage: jest.fn(),
   },
 };

@@ -1,27 +1,40 @@
 import type {
   NavigateTabServerMessage,
   OpenTabServerMessage,
-  TabNavigatedExtensionMessage,
+  PageState,
 } from "@browser-control-mcp/common";
 import { isDomainInDenyList } from "./extension-config";
-import { addOwnTab, isOwnTab } from "./own-tabs";
+import { addOwnTab, checkOwnTab } from "./own-tabs";
 import { isErrorPage, waitForIcon } from "./page-access";
 import { checkUrlToLoad } from "./url-policy";
 
 // The MCP server waits longer than this: see NAVIGATION_RESPONSE_TIMEOUT_MS in
 // mcp-server/browser-api.ts.
 const LOAD_TIMEOUT_MS = 20000;
-// Firefox says nothing when there is no history entry to go to. Otherwise, the first event
-// comes within milliseconds.
-const NO_NAVIGATION_DELAY_MS = 1000;
 // "complete" is not always the end: it comes first for the load that this one interrupts, and
 // a page that redirects from a script or a meta tag starts to load again right after it.
 const SETTLE_DELAY_MS = 250;
 
-type NavigationResult = Omit<
-  TabNavigatedExtensionMessage,
-  "resource" | "correlationId"
->;
+export class ClosedTabError extends Error {
+  constructor(tabId: number) {
+    super(`Tab ${tabId} was closed in the meantime`);
+  }
+}
+
+interface WaitOptions {
+  timeoutMs: number;
+  // Firefox gives the first event of a navigation within milliseconds, and none when there is
+  // no navigation: the wait ends after this time without any
+  quietDelayMs: number;
+  // Whether the tab must also end the load that it was in before
+  waitsForEarlierLoad: boolean;
+}
+
+interface NavigationOutcome {
+  hasMoved: boolean;
+  isComplete: boolean;
+  mayBeErrorPage: boolean;
+}
 
 export async function openTab({
   url: requestedUrl,
@@ -47,23 +60,29 @@ export async function navigateTab({
   tabId,
   action,
   url,
-}: NavigateTabServerMessage): Promise<NavigationResult> {
-  if (!isOwnTab(tabId)) {
-    throw new Error(
-      `Tab ${tabId} was not opened by the MCP server, so it must not be navigated. ` +
-        "Open the page in a new tab with open-browser-tab instead."
-    );
-  }
+}: NavigateTabServerMessage): Promise<PageState> {
+  checkOwnTab(tabId, "navigated");
   const navigate = await getNavigation(tabId, action, url);
-  const { mayBeErrorPage, ...outcome } = await waitForNavigation(
-    tabId,
-    navigate
-  );
+  const outcome = await waitForNavigation(tabId, navigate, {
+    timeoutMs: LOAD_TIMEOUT_MS,
+    quietDelayMs: 1000,
+    waitsForEarlierLoad: true,
+  });
+  return getPageState(tabId, outcome);
+}
 
+/**
+ * Tells where a tab is after a navigation
+ * @returns A Promise that rejects when the tab ended on a domain of the deny list
+ */
+export async function getPageState(
+  tabId: number,
+  { mayBeErrorPage, ...outcome }: NavigationOutcome
+): Promise<PageState> {
   // Its URL and its title are read together: the check of one covers the other
   const getTab = mayBeErrorPage ? waitForIcon : browser.tabs.get;
   const tab = await getTab(tabId).catch(() => {
-    throw createClosedTabError(tabId);
+    throw new ClosedTabError(tabId);
   });
   if (tab.url && (await isDomainInDenyList(tab.url))) {
     throw new Error(
@@ -71,7 +90,6 @@ export async function navigateTab({
     );
   }
   return {
-    tabId,
     url: tab.url,
     title: tab.title,
     ...outcome,
@@ -107,27 +125,26 @@ async function getNavigation(
 }
 
 /**
- * Starts a navigation and waits for the page to load, or for the time to run out.
+ * Starts what may navigate a tab, then waits for the page to load, or for the time to run out.
+ * It never ends as complete before `navigate` does.
  *
  * Every move, hash changes and history.pushState() included, gives an event with a URL. An
  * answer without a page (a download, "204 No Content") gives a "loading" and a "complete"
  * without one. The URL of a page comes while it loads, but that of an error page, or of a move
  * within the document, comes once it is complete.
  */
-function waitForNavigation(
+export function waitForNavigation(
   tabId: number,
-  navigate: () => Promise<unknown>
-): Promise<{
-  hasMoved: boolean;
-  isComplete: boolean;
-  mayBeErrorPage: boolean;
-}> {
+  navigate: () => Promise<unknown>,
+  { timeoutMs, quietDelayMs, waitsForEarlierLoad }: WaitOptions
+): Promise<NavigationOutcome> {
   return new Promise((resolve, reject) => {
     let hasMoved = false;
     let hasEvent = false;
     let mayBeErrorPage = false;
     let settleTimer: number | undefined;
     let isSettling = false;
+    let hasStarted = false;
 
     const stop = () => {
       window.clearTimeout(settleTimer);
@@ -144,6 +161,14 @@ function waitForNavigation(
       reject(error);
     };
 
+    const settle = () => {
+      window.clearTimeout(settleTimer);
+      settleTimer = window.setTimeout(() => {
+        if (hasStarted) {
+          finish(true);
+        }
+      }, SETTLE_DELAY_MS);
+    };
     const onUpdated = (
       _tabId: number,
       { status, url }: browser.tabs._OnUpdatedChangeInfo
@@ -161,27 +186,27 @@ function waitForNavigation(
       window.clearTimeout(settleTimer);
       isSettling = status === "complete";
       if (isSettling) {
-        settleTimer = window.setTimeout(() => finish(true), SETTLE_DELAY_MS);
+        settle();
       }
     };
     const onRemoved = (removedTabId: number) => {
       if (removedTabId === tabId) {
-        fail(createClosedTabError(tabId));
+        fail(new ClosedTabError(tabId));
       }
     };
     const finishWithoutEvent = async () => {
       try {
         const { status } = await browser.tabs.get(tabId);
-        // The tab may still be loading the page it was opened with
-        if (!hasEvent && status === "complete") {
-          finish(true);
+        const isComplete = status === "complete";
+        if (!hasEvent && (isComplete || !waitsForEarlierLoad)) {
+          finish(isComplete);
         }
       } catch {
-        fail(createClosedTabError(tabId));
+        fail(new ClosedTabError(tabId));
       }
     };
 
-    const deadline = window.setTimeout(() => finish(false), LOAD_TIMEOUT_MS);
+    const deadline = window.setTimeout(() => finish(false), timeoutMs);
     browser.tabs.onUpdated.addListener(onUpdated, {
       tabId,
       properties: ["status", "url"],
@@ -189,16 +214,12 @@ function waitForNavigation(
     browser.tabs.onRemoved.addListener(onRemoved);
 
     navigate().then(() => {
+      hasStarted = true;
       if (!hasEvent) {
-        settleTimer = window.setTimeout(
-          finishWithoutEvent,
-          NO_NAVIGATION_DELAY_MS
-        );
+        settleTimer = window.setTimeout(finishWithoutEvent, quietDelayMs);
+      } else if (isSettling) {
+        settle();
       }
     }, fail);
   });
-}
-
-function createClosedTabError(tabId: number): Error {
-  return new Error(`Tab ${tabId} was closed during the navigation`);
 }

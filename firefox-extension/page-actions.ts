@@ -1,0 +1,313 @@
+import type {
+  ActionDoneExtensionMessage,
+  ClickElementServerMessage,
+  OpenedTab,
+  PressKeyServerMessage,
+  ScrollPageServerMessage,
+  SelectOptionsServerMessage,
+  TypeTextServerMessage,
+} from "@browser-control-mcp/common";
+import { isDomainInDenyList } from "./extension-config";
+import { ClosedTabError, getPageState, waitForNavigation } from "./navigation";
+import { addOwnTab, checkOwnTab } from "./own-tabs";
+import { checkTabAccess } from "./page-access";
+import type {
+  ActionResult,
+  ElementOptions,
+  PageAgent,
+  PageAgentResult,
+  ScrollResult,
+  TargetInfo,
+} from "./page-agent-types";
+import { callPageAgent, injectPageAgent } from "./page-reader";
+import { checkUrlToLoad, isLoopbackHost } from "./url-policy";
+
+// The time for all that comes before the action, then for its effect, then for the last answer
+// of the page. The MCP server waits longer than their sum: see ACTION_RESPONSE_TIMEOUT_MS in
+// mcp-server/browser-api.ts.
+const PREPARATION_TIMEOUT_MS = 10000;
+const EFFECT_TIMEOUT_MS = 10000;
+const NO_EFFECT_DELAY_MS = 300;
+const LATE_ANSWER_TIMEOUT_MS = 1000;
+
+type ActionServerMessage =
+  | ClickElementServerMessage
+  | TypeTextServerMessage
+  | SelectOptionsServerMessage
+  | PressKeyServerMessage;
+
+type ActionOutcome = Omit<
+  ActionDoneExtensionMessage,
+  "resource" | "correlationId" | "tabId"
+>;
+
+type ActionMethod = "click" | "typeText" | "selectOptions" | "pressKey";
+
+/**
+ * Acts on an element of an own tab, on the same conditions as reading its page
+ */
+export async function performAction(
+  request: ActionServerMessage
+): Promise<ActionOutcome> {
+  const { tabId, ref } = request;
+  const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
+  const { origin: expectedOrigin, hostname } = await reachPage(tabId, deadline);
+  const target = { expectedOrigin, ref };
+  // Users test their own applications there
+  const allowSecretFields = isLoopbackHost(hostname);
+
+  switch (request.cmd) {
+    case "click-element": {
+      const info = await inspectTarget(tabId, target, deadline);
+      const options = { ...target, expectedTargetUrl: info.targetUrl };
+      return act(tabId, "click", options, info);
+    }
+    case "press-key": {
+      const options = { ...target, key: request.key };
+      const info = await inspectTarget(tabId, options, deadline);
+      return act(
+        tabId,
+        "pressKey",
+        { ...options, expectedTargetUrl: info.targetUrl },
+        info
+      );
+    }
+    case "type-text":
+      return act(tabId, "typeText", {
+        ...target,
+        text: request.text,
+        mode: request.mode,
+        allowSecretFields,
+      });
+    case "select-options":
+      return act(tabId, "selectOptions", {
+        ...target,
+        options: request.options,
+        allowSecretFields,
+      });
+  }
+}
+
+/**
+ * Scrolls the page of an own tab, or one of its containers
+ */
+export async function scrollPage({
+  tabId,
+  ref,
+  direction = ref === undefined ? "down" : undefined,
+  amount,
+}: ScrollPageServerMessage): Promise<ScrollResult> {
+  if (amount !== undefined && direction === undefined) {
+    throw new Error("amount only applies with direction");
+  }
+  const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
+  const { origin: expectedOrigin } = await reachPage(tabId, deadline);
+  const options = { expectedOrigin, ref, direction, amount };
+  return getValue(
+    tabId,
+    await answerInTime(
+      tabId,
+      callPageAgent(tabId, "scroll", options, deadline),
+      deadline
+    )
+  );
+}
+
+// Makes the page agent ready, and gives the URL that was checked
+async function reachPage(tabId: number, deadline: number): Promise<URL> {
+  checkOwnTab(tabId, "acted on");
+  const url = new URL(await checkTabAccess(tabId));
+  await answerInTime(tabId, injectPageAgent(tabId), deadline);
+  return url;
+}
+
+/**
+ * Finds what an activation would load, and applies the URL policy to it: a click must not open
+ * what navigate-browser-tab refuses. The agent then checks that the page did not change it.
+ */
+async function inspectTarget(
+  tabId: number,
+  options: Parameters<PageAgent["inspectTarget"]>[0],
+  deadline: number
+): Promise<TargetInfo> {
+  const target = getValue(
+    tabId,
+    await answerInTime(
+      tabId,
+      callPageAgent(tabId, "inspectTarget", options, deadline),
+      deadline
+    )
+  );
+  if (target.targetUrl !== undefined) {
+    await checkUrlToLoad(target.targetUrl).catch((error: Error) => {
+      throw new Error(
+        `This element leads to an address that must not be loaded, so nothing was done. ${error.message}`
+      );
+    });
+  }
+  return target;
+}
+
+async function act<M extends ActionMethod>(
+  tabId: number,
+  method: M,
+  options: Parameters<PageAgent[M]>[0],
+  target?: TargetInfo
+): Promise<ActionOutcome> {
+  let answer: Partial<ActionResult> | undefined;
+  let failure: Error | undefined;
+  let running: Promise<void> | undefined;
+  const run = async () => {
+    const result: PageAgentResult<ActionResult> | null | undefined =
+      await callPageAgent(
+        tabId,
+        method,
+        options,
+        Date.now() + EFFECT_TIMEOUT_MS
+      ).catch((error) => {
+        failure = error;
+        return undefined;
+      });
+    answer =
+      result === undefined
+        ? { note: "The page went away before it could confirm the action." }
+        : getValue(tabId, result);
+  };
+
+  const openedTabIds: number[] = [];
+  const onCreated = ({ id, openerTabId }: browser.tabs.Tab) => {
+    if (openerTabId === tabId && id !== undefined) {
+      addOwnTab(id);
+      openedTabIds.push(id);
+    }
+  };
+  browser.tabs.onCreated.addListener(onCreated);
+  const page = await waitForNavigation(tabId, () => (running = run()), {
+    timeoutMs: EFFECT_TIMEOUT_MS,
+    quietDelayMs: NO_EFFECT_DELAY_MS,
+    waitsForEarlierLoad: false,
+  })
+    .finally(() => browser.tabs.onCreated.removeListener(onCreated))
+    .then((outcome) => getPageState(tabId, outcome))
+    .catch(async (error) => {
+      if (!(error instanceof ClosedTabError)) {
+        throw error;
+      }
+      // The answer of a page that closes its own tab can come right after the event
+      const deadline = Date.now() + LATE_ANSWER_TIMEOUT_MS;
+      await answerInTime(tabId, running!, deadline).catch(() => {});
+      if (answer?.element === undefined) {
+        throw new Error(
+          `${error.message}. Its page did not confirm the action, which may have had its effect all the same.`
+        );
+      }
+      return undefined;
+    });
+
+  if (failure && !page?.hasMoved) {
+    throw failure;
+  }
+  if (!answer) {
+    throw new Error(
+      `The page of tab ${tabId} did not answer within ${
+        EFFECT_TIMEOUT_MS / 1000
+      } seconds. The action probably opened a dialog in that tab (a message, a confirmation, printing...), ` +
+        "which only the user can close: ask them to do it, then read the page again to see what the action did."
+    );
+  }
+  const { ref, element = target?.element, note } = answer;
+  const description =
+    ref !== undefined && page?.isComplete
+      ? await describeAgain(tabId, { ...options, ref })
+      : undefined;
+  const openedTabs = await describeOpenedTabs(openedTabIds);
+  return {
+    element: description?.element ?? element,
+    note: [note, description?.note].filter(Boolean).join(" ") || undefined,
+    page,
+    openedTabs,
+    unopenedUrl:
+      !page || page.hasMoved || !page.isComplete || openedTabs.length > 0
+        ? undefined
+        : target?.targetUrl,
+  };
+}
+
+/**
+ * Describes an element after the scripts of its page had the time to follow the action: many
+ * only update the page once the events are over
+ * @returns A Promise that resolves with undefined when the tab went to another page
+ */
+async function describeAgain(
+  tabId: number,
+  { expectedOrigin, ref }: ElementOptions
+): Promise<Partial<ActionResult> | undefined> {
+  const result = await answerInTime(
+    tabId,
+    callPageAgent(tabId, "describeElement", { expectedOrigin, ref }),
+    Date.now() + LATE_ANSWER_TIMEOUT_MS
+  ).catch(() => undefined);
+  return result?.ok === false
+    ? { note: "That element is no longer in the page." }
+    : result?.value;
+}
+
+async function describeOpenedTabs(tabIds: number[]): Promise<OpenedTab[]> {
+  const tabs = await Promise.all(
+    // One that is closed already
+    tabIds.map((tabId) => browser.tabs.get(tabId).catch(() => undefined))
+  );
+  return Promise.all(
+    tabs
+      .filter((tab) => tab !== undefined)
+      .map(async ({ id, url }) => {
+        const hasPage = !!url && url !== "about:blank";
+        const isDenied = hasPage && (await isDomainInDenyList(url));
+        return {
+          tabId: id!,
+          url: hasPage && !isDenied ? url : undefined,
+          isDenied,
+        };
+      })
+  );
+}
+
+function getValue<T>(
+  tabId: number,
+  result: PageAgentResult<T> | null | undefined
+): T {
+  if (!result) {
+    throw new Error(
+      `Tab ${tabId} changed page in the meantime, so nothing was done: read the page again`
+    );
+  }
+  if (!result.ok) {
+    throw new Error(result.error);
+  }
+  return result.value;
+}
+
+// Scripts wait for the end of a page's loading, and a busy page answers nothing
+async function answerInTime<T>(
+  tabId: number,
+  answer: Promise<T>,
+  deadline: number
+): Promise<T> {
+  let timer: number | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = window.setTimeout(
+      () =>
+        reject(
+          new Error(
+            `The page of tab ${tabId} did not answer within ${
+              PREPARATION_TIMEOUT_MS / 1000
+            } seconds, so nothing was done. It may still be loading, or the user may have to close a dialog that it opened.`
+          )
+        ),
+      deadline - Date.now()
+    );
+  });
+  return Promise.race([answer, timeout]).finally(() =>
+    window.clearTimeout(timer)
+  );
+}

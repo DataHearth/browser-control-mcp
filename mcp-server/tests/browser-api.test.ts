@@ -464,6 +464,14 @@ const slowCalls: [string, number, () => Promise<unknown>][] = [
   ],
   // The extension itself answers after 20 seconds at most
   ["tab-navigated", 25000, () => api.navigateTab({ tabId: 1, action: "back" })],
+  // Here after 23 seconds at most: 10 to reach the page, 10 for the effect of the action, then
+  // the wait for an icon and the last answer of the page
+  [
+    "action-done",
+    25000,
+    () => api.performAction({ cmd: "press-key", tabId: 1, key: "Escape" }),
+  ],
+  ["page-scrolled", 25000, () => api.scrollPage({ tabId: 1 })],
 ];
 
 for (const [resource, timeout, call] of slowCalls) {
@@ -491,6 +499,8 @@ test("sends the options of the commands", async () => {
     api.navigateTab({ tabId: 1, action: "goto", url: "https://example.com" }),
     api.readPage({ tabId: 1, filter: "interactive", ref: "a-1" }),
     api.captureScreenshot(1, "png", 70, 1, region),
+    api.performAction({ cmd: "click-element", tabId: 1, ref: "a-1" }),
+    api.scrollPage({ tabId: 1, direction: "up", amount: 10 }),
   ];
   calls.forEach((call) => call.catch(() => {}));
   for (const expected of [
@@ -515,6 +525,8 @@ test("sends the options of the commands", async () => {
       scale: 1,
       region,
     },
+    { cmd: "click-element", tabId: 1, ref: "a-1" },
+    { cmd: "scroll-page", tabId: 1, direction: "up", amount: 10 },
   ]) {
     const { correlationId, ...command } = (await nextFrame()).payload;
     assert.deepEqual(command, expected);

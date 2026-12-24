@@ -97,6 +97,17 @@ it("explains that the page changed when the agent is gone", async () => {
   await expect(readPage(request)).rejects.toThrow(/try again/);
 });
 
+it("gives a call up once its deadline is over", () => {
+  const scroll = jest.fn(() => "scrolled");
+  (globalThis as any).browserControlPageAgent = { scroll };
+  expect(eval(createAgentCall("scroll", {}, Date.now() - 1))).toBeNull();
+  expect(scroll).not.toHaveBeenCalled();
+  expect(eval(createAgentCall("scroll", {}, Date.now() + 60000))).toBe(
+    "scrolled"
+  );
+  delete (globalThis as any).browserControlPageAgent;
+});
+
 it("keeps the argument of a call from being read as code", () => {
   const ref = "\"'`\\\u2028\u2029</script>${alert(1)}\n";
   const code = createAgentCall("readPage", { ref });

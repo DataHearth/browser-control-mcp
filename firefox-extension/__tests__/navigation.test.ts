@@ -166,7 +166,6 @@ describe("navigateTab", () => {
     const result = goto();
     await jest.advanceTimersByTimeAsync(250);
     expect(await result).toEqual({
-      tabId: TAB_ID,
       url: "https://example.com/redirected",
       title: "Redirected",
       hasMoved: true,

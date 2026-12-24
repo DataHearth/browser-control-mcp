@@ -515,9 +515,13 @@ function initializeCollapsibleSections() {
   });
 }
 
-function showPermissionRequest(url: string) {
+async function showPermissionRequest(url: string) {
   const site = getSite(url);
   const hostPattern = getHostPattern(url);
+  const toolSettings = await getAllToolSettings();
+  const actionTools = AVAILABLE_TOOLS.filter(
+    ({ id, actsOnPages }) => actsOnPages && toolSettings[id]
+  ).map(({ name }) => name);
 
   // Show the modal and hide the main content
   const modal = document.getElementById("permission-modal") as HTMLDivElement;
@@ -536,7 +540,10 @@ function showPermissionRequest(url: string) {
 
   // Update permission text for URL permission
   permissionText.textContent =
-    "This will allow the extension to interact with every page of this host, on every port, as requested by the MCP server. It can read their text, their links and what their form fields contain.";
+    "This will allow the extension to interact with every page of this host, on every port, as requested by the MCP server. It can read their text, their links and what their form fields contain." +
+    (actionTools.length > 0
+      ? ` It will also let the MCP server act on these pages, in the tabs it opened, with the tools you turned on: ${actionTools.join(", ")}.`
+      : "");
 
   // Show modal and blur main content
   modal.classList.remove("hidden");
@@ -692,11 +699,9 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (requestUrl) {
     // Show UI for requesting permission for the site of this URL
-    try {
-      showPermissionRequest(requestUrl);
-    } catch (error) {
-      console.error("Error parsing requestUrl:", error);
-    }
+    showPermissionRequest(requestUrl).catch((error) => {
+      console.error("Error showing the permission request:", error);
+    });
   } else if (requestPermissions) {
     // Show UI for requesting global permissions
     try {

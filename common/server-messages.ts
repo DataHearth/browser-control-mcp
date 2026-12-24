@@ -94,6 +94,57 @@ export interface ReadPageServerMessage extends ServerMessageBase {
   offset?: number;
 }
 
+export interface ClickElementServerMessage extends ServerMessageBase {
+  cmd: "click-element";
+  tabId: number;
+  ref: string;
+}
+
+export interface TypeTextServerMessage extends ServerMessageBase {
+  cmd: "type-text";
+  tabId: number;
+  ref: string;
+  text: string;
+  mode: "replace" | "append";
+}
+
+export interface SelectOptionsServerMessage extends ServerMessageBase {
+  cmd: "select-options";
+  tabId: number;
+  ref: string;
+  // Labels or values
+  options: string[];
+}
+
+export interface PressKeyServerMessage extends ServerMessageBase {
+  cmd: "press-key";
+  tabId: number;
+  // The focused element when missing
+  ref?: string;
+  key:
+    | "Enter"
+    | "Escape"
+    | "Space"
+    | "ArrowUp"
+    | "ArrowDown"
+    | "ArrowLeft"
+    | "ArrowRight"
+    | "Home"
+    | "End"
+    | "PageUp"
+    | "PageDown";
+}
+
+export interface ScrollPageServerMessage extends ServerMessageBase {
+  cmd: "scroll-page";
+  tabId: number;
+  // Alone, the element to bring into view. With a direction, the one whose container scrolls
+  ref?: string;
+  direction?: "up" | "down" | "left" | "right";
+  // In CSS pixels
+  amount?: number;
+}
+
 export type ServerMessage =
   | OpenTabServerMessage
   | CloseTabsServerMessage
@@ -106,6 +157,11 @@ export type ServerMessage =
   | CaptureScreenshotServerMessage
   | NavigateTabServerMessage
   | ResizeWindowServerMessage
-  | ReadPageServerMessage;
+  | ReadPageServerMessage
+  | ClickElementServerMessage
+  | TypeTextServerMessage
+  | SelectOptionsServerMessage
+  | PressKeyServerMessage
+  | ScrollPageServerMessage;
 
 export type ServerMessageRequest = ServerMessage & { correlationId: string };

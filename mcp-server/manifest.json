@@ -63,6 +63,26 @@
       "description": "Read the structure of a webpage: headings, links, buttons and form fields with their values (requires user consent)"
     },
     {
+      "name": "click-page-element",
+      "description": "Click a link, a button or another element of a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "type-in-page-element",
+      "description": "Fill in a field of a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "select-page-options",
+      "description": "Choose options in a list of a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "press-page-key",
+      "description": "Press a key in a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "scroll-page",
+      "description": "Scroll a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
       "name": "close-browser-tabs",
       "description": "Close tabs in the browser"
     },

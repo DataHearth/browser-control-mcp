@@ -2,7 +2,7 @@
 
 [![Firefox Add-on](./.github/addon_badge.svg)](https://addons.mozilla.org/en-US/firefox/addon/browser-control-mcp/)
 
-An MCP server paired with a Firefox browser extension that provides AI assistants with access to tab management, browsing history, and webpage text content.
+An MCP server paired with a Firefox browser extension that provides AI assistants with access to tab management, browsing history, and webpage content, and lets them act on pages if you turn it on.
 
 ## Features
 
@@ -19,6 +19,7 @@ The MCP server supports the following tools:
 - Read a webpage's structure: headings, links, buttons and form fields with their values (requires user consent)
 - Find and highlight text in a browser tab (requires user consent)
 - Capture a screenshot of a tab's visible area, or of a part of it (requires user consent per tab)
+- Click an element, fill in a field, choose the options of a list, press a key and scroll, only in the tabs it opened (off by default, see [Page interaction](#page-interaction), and requires user consent)
 
 ## Example use-cases:
 
@@ -44,10 +45,10 @@ The MCP server supports the following tools:
 
 The MCP server and Firefox extension combo is designed to be more secure than web automation MCP servers, enabling safer use with the user's personal browser.
 
-- It does not support web page modification, page interactions, or arbitrary scripting.
-- It only navigates the tabs that it opened, including those you asked it to open, and only resizes windows that hold nothing else. The other tabs can be read with your consent, reordered, grouped or closed, but never sent to another page.
-- It only loads `https://` pages, and `http://` pages of your own computer (`localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The domain deny list applies, after redirects too.
-- Reading webpage content requires the user's explicit consent in the browser for each host, on all its ports. This is enforced at the extension's manifest level. The consent covers the text, the links and the values of form fields. The values of fields that the page marks as passwords, one-time codes or payment details are hidden, but a page may not mark them all: add sensitive sites to the deny list, or turn off "Read Page Elements" in the extension's options.
+- It does not support arbitrary scripting. Page interaction is off until you turn it on, tool by tool, and is limited to a few actions in the tabs that it opened.
+- It only navigates the tabs that it opened, including those you asked it to open and those that its own clicks opened, and only resizes windows that hold nothing else. The other tabs can be read with your consent, reordered, grouped or closed, but never sent to another page.
+- It only loads `https://` pages, and `http://` pages of your own computer (`localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The domain deny list applies, after redirects too. The links that it follows and the forms that it sends obey the same rules.
+- Reading webpage content requires the user's explicit consent in the browser for each host, on all its ports. This is enforced at the extension's manifest level. The consent covers the text, the links and the values of form fields. The values of fields that the page marks as passwords, one-time codes or payment details are hidden, but a page may not mark them all: add sensitive sites to the deny list, or turn off "Read Page Elements" in the extension's options. With page interaction on, the consent also lets the assistant act on the site in its own tabs, including on the sites that you granted before.
 - Screenshots require the user to authorize each individual tab by clicking the extension's toolbar button. The extension relies on the `activeTab` permission for this, so the authorization is enforced by Firefox itself and expires when the tab navigates or closes. The extension never requests broad host permissions for screenshots.
 - It uses a local-only connection between the MCP server and extension. Each side proves that it knows the shared secret, without sending it, before any command runs, and every message is signed. Connections from websites are refused. Messages are not encrypted.
 - No remote data collection or tracking.
@@ -55,6 +56,16 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 - The extension includes no runtime third-party dependencies.
 
 **Important note**: Browser Control MCP is still experimental. Use at your own risk. You should practice caution as with any other MCP server and authorize/monitor tool calls carefully.
+
+### Page interaction
+
+The tools that act on a page are off by default. To turn them on, open the extension's options page (in `about:addons`) and enable those you need: "Click Page Element", "Type in Page Element", "Select Page Options", "Press Page Key" and "Scroll Page".
+
+- They only work in the tabs that the assistant opened, on the sites that you granted access to.
+- They can send forms, so buy, publish or delete something in your name. The assistant is told to ask you first, but nothing enforces it: watch what it does.
+- Fields and lists that a page marks as passwords, one-time codes or payment details are refused, except on your own computer (`localhost`). Choosing a file is always refused.
+- Pages can tell these actions from yours (`isTrusted` is `false`), and some ignore them. Firefox also usually blocks the new tabs and windows that they open.
+- A dialog opened by the page, such as a confirmation, waits for you: the assistant cannot answer it.
 
 ## Installation
 

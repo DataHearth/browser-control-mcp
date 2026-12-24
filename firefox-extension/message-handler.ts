@@ -8,12 +8,14 @@ import {
   isDomainInDenyList,
   COMMAND_TO_TOOL_ID,
   addAuditLogEntry,
+  getToolNameById,
 } from "./extension-config";
 import { hasCaptureConsent, markTabAsAwaitingConsent } from "./capture-consent";
 import { getCaptureRect } from "./capture-region";
 import { navigateTab, openTab } from "./navigation";
 import { resizeWindow } from "./own-windows";
 import { checkTabAccess } from "./page-access";
+import { performAction, scrollPage } from "./page-actions";
 import { readPage } from "./page-reader";
 
 // Time to let a newly foregrounded tab paint before capturing it
@@ -29,7 +31,10 @@ export class MessageHandler {
   public async handleDecodedMessage(req: ServerMessageRequest): Promise<void> {
     const isAllowed = await isCommandAllowed(req.cmd);
     if (!isAllowed) {
-      throw new Error(`Command '${req.cmd}' is disabled in extension settings`);
+      throw new Error(
+        `Command '${req.cmd}' is disabled in extension settings, so nothing was done. The user can turn on ` +
+          `"${getToolNameById(COMMAND_TO_TOOL_ID[req.cmd])}" under "Tool Permissions", on the options page of the extension.`
+      );
     }
 
     this.addAuditLogForReq(req).catch((error) => {
@@ -82,6 +87,7 @@ export class MessageHandler {
         await this.client.sendResourceToServer({
           resource: "tab-navigated",
           correlationId: req.correlationId,
+          tabId: req.tabId,
           ...(await navigateTab(req)),
         });
         break;
@@ -98,6 +104,25 @@ export class MessageHandler {
           correlationId: req.correlationId,
           tabId: req.tabId,
           ...(await readPage(req)),
+        });
+        break;
+      case "click-element":
+      case "type-text":
+      case "select-options":
+      case "press-key":
+        await this.client.sendResourceToServer({
+          resource: "action-done",
+          correlationId: req.correlationId,
+          tabId: req.tabId,
+          ...(await performAction(req)),
+        });
+        break;
+      case "scroll-page":
+        await this.client.sendResourceToServer({
+          resource: "page-scrolled",
+          correlationId: req.correlationId,
+          tabId: req.tabId,
+          ...(await scrollPage(req)),
         });
         break;
       default:

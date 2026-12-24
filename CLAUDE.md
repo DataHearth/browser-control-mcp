@@ -41,7 +41,9 @@ This is a monorepo with three main components:
 - `firefox-extension/navigation.ts`, `own-tabs.ts`, `own-windows.ts`: Opening, navigation and resizing, limited to the server's own tabs
 - `firefox-extension/url-policy.ts`: URLs that may be loaded, and host permission patterns
 - `firefox-extension/page-access.ts`: Checks to pass before a page is read
-- `firefox-extension/page-reader.ts`, `page-agent.ts`: Structure of a page
+- `firefox-extension/page-reader.ts`, `page-agent.ts`, `page-tree.ts`: Structure of a page
+- `firefox-extension/page-actions.ts`: Click, typing, lists, keys and scrolling, seen from the background script: checks, then wait for the effect
+- `firefox-extension/page-target.ts`, `page-click.ts`, `page-fields.ts`, `page-keys.ts`, `page-scroll.ts`: The same, in the page
 - `common/server-messages.ts`: Messages sent from server to extension
 - `common/extension-messages.ts`: Messages sent from extension to server
 
@@ -59,24 +61,37 @@ The protocol constants are declared twice, in `mcp-server/browser-api.ts` and `f
 
 ### URL policy and host permissions
 
-`url-policy.ts` holds both rules. `checkUrlToLoad()` guards every URL that the server asks to load: `https:`, or `http:` for loopback hosts, without credentials, nor `*` in the host name, nor a host of the deny list. `getHostPattern()` builds the match pattern of a host permission, for the check and for the options page's dialog: without the port, because Firefox grants a pattern with a port but matches no page with it.
+`url-policy.ts` holds both rules. `checkUrlToLoad()` guards every URL that the server asks to load, or that an action would follow: `https:`, or `http:` for loopback hosts, without credentials, nor `*` in the host name, nor a host of the deny list. `getHostPattern()` builds the match pattern of a host permission, for the check and for the options page's dialog: without the port, because Firefox grants a pattern with a port but matches no page with it.
 
 `checkTabAccess()` in `page-access.ts` comes before any reading of a page: deny list, then error page or unloaded tab, then the user's permission.
 
 ### Own tabs
 
-`own-tabs.ts` keeps in memory the tabs that `open-browser-tab` created, for every connected server. Only those may be navigated, and a window may be resized only when it holds nothing else: the tabs of the user stay as they are.
+`own-tabs.ts` keeps in memory the tabs that `open-browser-tab` created, for every connected server. Only those may be navigated or acted on, and a window may be resized only when it holds nothing else: the tabs of the user stay as they are.
+
+A tab opened by an action is adopted when it is created during the wait of that action with the acted-on tab as `openerTabId`. The others may be the user's: a window opened with size features has no opener, so it is never adopted.
 
 ### Page agent
 
 `page-agent.ts` is a bundle of its own (`dist/page-agent.js`), which `page-reader.ts` injects on demand in the isolated world of content scripts, then calls with JSON arguments. Injecting it again keeps the references.
 
-- Everything it reads is untrusted: page text only enters the tree through `quote()`, so that it cannot forge a line or a reference
+- Everything it reads is untrusted: page text only enters the tree or an answer through `quote()`, so that it cannot forge a line or a reference
 - A reference is `<token>-<n>`, with a random token per document. `resolveReference()` gives its element back, or an error when it is gone
 - It checks `expectedOrigin` itself, since the tab may navigate after the permission check
 - `hasSecretValue()` decides which values are hidden. It only knows what the page marks (type, `autocomplete`, masked text): the texts shown to the user must not promise more
 - A tree longer than one answer goes on with `offset`
-- jsdom has no layout: check a change to what is rendered in a real Firefox
+- jsdom has no layout: check a change to what is rendered, or to what an action does, in a real Firefox
+
+### Page actions
+
+The five tools have `enabledByDefault: false` and `actsOnPages: true`, which changes the text of the permission dialog. Before an action, in this order: toggle, own tab, `checkTabAccess()`, then in the page `expectedOrigin`, the reference, and whether a user could act on the element (visible, enabled, not covered).
+
+- Before a click, Enter or Space, `inspectTarget()` gives the URL that it would load, for `checkUrlToLoad()`. The action gets it back as `expectedTargetUrl` and refuses when the page changed it. `linkUrlOf()` decides what a link is and where it leads: it must agree with Firefox (`:any-link`, MathML, animated SVG addresses), or the check is bypassed
+- Events run code of the page: check again after each one what the next step relies on
+- Events made by a script have few default actions: `page-keys.ts` does those of Enter and Space itself
+- `waitForNavigation()` listens before the action starts. The element is then described again (`describeElement()`), since frameworks update the page after the events
+- The preparation shares one deadline, the effect has another: their sum must stay below `ACTION_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`, or an action happens after the server gave up
+- Typed text is never logged, and secret fields and lists are refused outside loopback hosts
 
 ### Settings storage
 

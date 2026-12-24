@@ -1,5 +1,7 @@
 import WebSocket from "ws";
 import type {
+  ActionDoneExtensionMessage,
+  ClickElementServerMessage,
   ExtensionMessage,
   BrowserTab,
   BrowserHistoryItem,
@@ -11,10 +13,15 @@ import type {
   NavigateTabServerMessage,
   OpenTabServerMessage,
   PageElementsExtensionMessage,
+  PageScrolledExtensionMessage,
+  PressKeyServerMessage,
   ReadPageServerMessage,
   ResizeWindowServerMessage,
   ScreenshotRegion,
+  ScrollPageServerMessage,
+  SelectOptionsServerMessage,
   TabNavigatedExtensionMessage,
+  TypeTextServerMessage,
   WindowResizedExtensionMessage,
 } from "@browser-control-mcp/common";
 import * as crypto from "crypto";
@@ -36,6 +43,9 @@ const WINDOW_RESPONSE_TIMEOUT_MS = 10000;
 // Above the time the extension itself waits for a page to load: see LOAD_TIMEOUT_MS in
 // firefox-extension/navigation.ts.
 const NAVIGATION_RESPONSE_TIMEOUT_MS = 25000;
+// Above the time that the extension itself takes at most, about 23 seconds: see the timeouts of
+// firefox-extension/page-actions.ts, and the wait for an icon in page-access.ts.
+const ACTION_RESPONSE_TIMEOUT_MS = 25000;
 
 // Keep these equal to their counterparts in firefox-extension/client.ts.
 const PROTOCOL = "browser-control-mcp:v2";
@@ -67,6 +77,12 @@ interface ExtensionRequestResolver<T extends ExtensionMessage["resource"]> {
   reject: (reason: Error) => void;
   timer: NodeJS.Timeout;
 }
+
+type ActionServerMessage =
+  | ClickElementServerMessage
+  | TypeTextServerMessage
+  | SelectOptionsServerMessage
+  | PressKeyServerMessage;
 
 export class BrowserAPI {
   private peer: ExtensionPeer | null = null;
@@ -376,6 +392,31 @@ export class BrowserAPI {
       correlationId,
       "page-elements",
       PAGE_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async performAction(
+    request: ActionServerMessage
+  ): Promise<ActionDoneExtensionMessage> {
+    const correlationId = this.sendMessageToExtension(request);
+    return await this.waitForResponse(
+      correlationId,
+      "action-done",
+      ACTION_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async scrollPage(
+    request: Omit<ScrollPageServerMessage, "cmd">
+  ): Promise<PageScrolledExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "scroll-page",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "page-scrolled",
+      ACTION_RESPONSE_TIMEOUT_MS
     );
   }
 

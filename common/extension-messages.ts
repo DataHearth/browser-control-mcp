@@ -68,9 +68,8 @@ export interface ScreenshotExtensionMessage extends ExtensionMessageBase {
   mimeType: string;
 }
 
-export interface TabNavigatedExtensionMessage extends ExtensionMessageBase {
-  resource: "tab-navigated";
-  tabId: number;
+// The page of a tab after a navigation, or after an action that may cause one
+export interface PageState {
   url?: string;
   title?: string;
   // False when the browser stayed where it was, such as without a history entry
@@ -79,6 +78,13 @@ export interface TabNavigatedExtensionMessage extends ExtensionMessageBase {
   isComplete: boolean;
   // Firefox shows its own error page instead: no connection, unknown host...
   isErrorPage: boolean;
+}
+
+export interface TabNavigatedExtensionMessage
+  extends ExtensionMessageBase,
+    PageState {
+  resource: "tab-navigated";
+  tabId: number;
 }
 
 export interface WindowResizedExtensionMessage extends ExtensionMessageBase {
@@ -109,6 +115,37 @@ export interface PageElementsExtensionMessage extends ExtensionMessageBase {
   };
 }
 
+export interface OpenedTab {
+  tabId: number;
+  // Missing while the tab has no page yet, and on a domain of the deny list
+  url?: string;
+  isDenied: boolean;
+}
+
+export interface ActionDoneExtensionMessage extends ExtensionMessageBase {
+  resource: "action-done";
+  tabId: number;
+  // The line of the element in the tree of its page, when the page could still give it
+  element?: string;
+  note?: string;
+  // Missing when the action closed the tab
+  page?: PageState;
+  openedTabs: OpenedTab[];
+  // The address that the element leads to, when no tab went anywhere
+  unopenedUrl?: string;
+}
+
+export interface PageScrolledExtensionMessage extends ExtensionMessageBase {
+  resource: "page-scrolled";
+  tabId: number;
+  // Of the page, or of the container that was scrolled, then with its line in the tree
+  scrollX: number;
+  scrollY: number;
+  maxScrollX: number;
+  maxScrollY: number;
+  element?: string;
+}
+
 export type ExtensionMessage =
   | TabContentExtensionMessage
   | TabsExtensionMessage
@@ -121,7 +158,9 @@ export type ExtensionMessage =
   | ScreenshotExtensionMessage
   | TabNavigatedExtensionMessage
   | WindowResizedExtensionMessage
-  | PageElementsExtensionMessage;
+  | PageElementsExtensionMessage
+  | ActionDoneExtensionMessage
+  | PageScrolledExtensionMessage;
 
 export interface ExtensionError {
   resource: "error";
