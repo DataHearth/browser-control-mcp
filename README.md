@@ -8,14 +8,17 @@ An MCP server paired with a Firefox browser extension that provides AI assistant
 
 The MCP server supports the following tools:
 
-- Open or close tabs
+- Open or close tabs, and open a page in a window of its own
+- Load another page, go back, go forward or reload, only in the tabs it opened
+- Resize a window that holds only tabs it opened
 - Get the list of opened tabs
 - Create tab groups with name and color
 - Reorder opened tabs
 - Read and search the browser's history
 - Read a webpage's text content and links (requires user consent)
+- Read a webpage's structure: headings, links, buttons and form fields with their values (requires user consent)
 - Find and highlight text in a browser tab (requires user consent)
-- Capture a screenshot of a tab's visible area (requires user consent per tab)
+- Capture a screenshot of a tab's visible area, or of a part of it (requires user consent per tab)
 
 ## Example use-cases:
 
@@ -42,7 +45,9 @@ The MCP server supports the following tools:
 The MCP server and Firefox extension combo is designed to be more secure than web automation MCP servers, enabling safer use with the user's personal browser.
 
 - It does not support web page modification, page interactions, or arbitrary scripting.
-- Reading webpage content requires the user's explicit consent in the browser for each domain. This is enforced at the extension's manifest level.
+- It only navigates the tabs that it opened, including those you asked it to open, and only resizes windows that hold nothing else. The other tabs can be read with your consent, reordered, grouped or closed, but never sent to another page.
+- It only loads `https://` pages, and `http://` pages of your own computer (`localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The domain deny list applies, after redirects too.
+- Reading webpage content requires the user's explicit consent in the browser for each host, on all its ports. This is enforced at the extension's manifest level. The consent covers the text, the links and the values of form fields. The values of fields that the page marks as passwords, one-time codes or payment details are hidden, but a page may not mark them all: add sensitive sites to the deny list, or turn off "Read Page Elements" in the extension's options.
 - Screenshots require the user to authorize each individual tab by clicking the extension's toolbar button. The extension relies on the `activeTab` permission for this, so the authorization is enforced by Firefox itself and expires when the tab navigates or closes. The extension never requests broad host permissions for screenshots.
 - It uses a local-only connection between the MCP server and extension. Each side proves that it knows the shared secret, without sending it, before any command runs, and every message is signed. Connections from websites are refused. Messages are not encrypted.
 - No remote data collection or tracking.

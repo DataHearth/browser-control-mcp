@@ -5,6 +5,10 @@ export interface ServerMessageBase {
 export interface OpenTabServerMessage extends ServerMessageBase {
   cmd: "open-tab";
   url: string;
+  newWindow?: boolean;
+  // Of the new window, frame included
+  width?: number;
+  height?: number;
 }
 
 export interface CloseTabsServerMessage extends ServerMessageBase {
@@ -47,12 +51,47 @@ export interface GroupTabsServerMessage extends ServerMessageBase {
   groupTitle: string;
 }
 
+// In CSS pixels, relative to the visible part of the page
+export interface ScreenshotRegion {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface CaptureScreenshotServerMessage extends ServerMessageBase {
   cmd: "capture-screenshot";
   tabId: number;
   format?: "jpeg" | "png";
   quality?: number;
   scale?: number;
+  region?: ScreenshotRegion;
+}
+
+export type NavigationAction = "goto" | "back" | "forward" | "reload";
+
+export interface NavigateTabServerMessage extends ServerMessageBase {
+  cmd: "navigate-tab";
+  tabId: number;
+  action: NavigationAction;
+  // Required for "goto", refused for the others
+  url?: string;
+}
+
+export interface ResizeWindowServerMessage extends ServerMessageBase {
+  cmd: "resize-window";
+  tabId: number;
+  width: number;
+  height: number;
+}
+
+export interface ReadPageServerMessage extends ServerMessageBase {
+  cmd: "read-page";
+  tabId: number;
+  filter: "interactive" | "all";
+  ref?: string;
+  // In characters of the tree
+  offset?: number;
 }
 
 export type ServerMessage =
@@ -64,6 +103,9 @@ export type ServerMessage =
   | ReorderTabsServerMessage
   | FindHighlightServerMessage
   | GroupTabsServerMessage
-  | CaptureScreenshotServerMessage;
+  | CaptureScreenshotServerMessage
+  | NavigateTabServerMessage
+  | ResizeWindowServerMessage
+  | ReadPageServerMessage;
 
 export type ServerMessageRequest = ServerMessage & { correlationId: string };

@@ -447,3 +447,76 @@ test("rejects pending requests as soon as the extension disconnects", async () =
   socket.terminate();
   await rejected;
 });
+
+const slowCalls: [string, number, () => Promise<unknown>][] = [
+  ["tab-content", 10000, () => api.getTabContent(1, 0)],
+  ["find-highlight-result", 10000, () => api.findHighlight(1, "a")],
+  ["page-elements", 10000, () => api.readPage({ tabId: 1, filter: "all" })],
+  [
+    "window-resized",
+    10000,
+    () => api.resizeWindow({ tabId: 1, width: 800, height: 600 }),
+  ],
+  [
+    "opened-tab-id",
+    10000,
+    () => api.openTab("https://example.com", { newWindow: true }),
+  ],
+  // The extension itself answers after 20 seconds at most
+  ["tab-navigated", 25000, () => api.navigateTab({ tabId: 1, action: "back" })],
+];
+
+for (const [resource, timeout, call] of slowCalls) {
+  test(`waits ${timeout} ms for the response "${resource}"`, async () => {
+    const { socket, nextFrame, createFrame } = await connectExtension();
+    const answered = call();
+    const { correlationId } = (await nextFrame()).payload;
+    mock.timers.tick(timeout - 1);
+    const response = { resource, correlationId };
+    socket.send(JSON.stringify(createFrame(1, response)));
+    await answered;
+
+    const rejected = assert.rejects(call(), /Timed out/);
+    await nextFrame();
+    mock.timers.tick(timeout);
+    await rejected;
+  });
+}
+
+test("sends the options of the commands", async () => {
+  const { nextFrame } = await connectExtension();
+  const region = { x: 1, y: 2, width: 3, height: 4 };
+  const calls = [
+    api.openTab("https://example.com", { newWindow: true, width: 800 }),
+    api.navigateTab({ tabId: 1, action: "goto", url: "https://example.com" }),
+    api.readPage({ tabId: 1, filter: "interactive", ref: "a-1" }),
+    api.captureScreenshot(1, "png", 70, 1, region),
+  ];
+  calls.forEach((call) => call.catch(() => {}));
+  for (const expected of [
+    {
+      cmd: "open-tab",
+      url: "https://example.com",
+      newWindow: true,
+      width: 800,
+    },
+    {
+      cmd: "navigate-tab",
+      tabId: 1,
+      action: "goto",
+      url: "https://example.com",
+    },
+    { cmd: "read-page", tabId: 1, filter: "interactive", ref: "a-1" },
+    {
+      cmd: "capture-screenshot",
+      tabId: 1,
+      format: "png",
+      quality: 70,
+      scale: 1,
+      region,
+    },
+  ]) {
+    const { correlationId, ...command } = (await nextFrame()).payload;
+    assert.deepEqual(command, expected);
+  }
+});

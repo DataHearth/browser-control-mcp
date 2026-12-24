@@ -68,6 +68,47 @@ export interface ScreenshotExtensionMessage extends ExtensionMessageBase {
   mimeType: string;
 }
 
+export interface TabNavigatedExtensionMessage extends ExtensionMessageBase {
+  resource: "tab-navigated";
+  tabId: number;
+  url?: string;
+  title?: string;
+  // False when the browser stayed where it was, such as without a history entry
+  hasMoved: boolean;
+  // False when the page was still loading at the end of the wait
+  isComplete: boolean;
+  // Firefox shows its own error page instead: no connection, unknown host...
+  isErrorPage: boolean;
+}
+
+export interface WindowResizedExtensionMessage extends ExtensionMessageBase {
+  resource: "window-resized";
+  // What the window got, which can differ from what was asked
+  width?: number;
+  height?: number;
+}
+
+export interface PageElementsExtensionMessage extends ExtensionMessageBase {
+  resource: "page-elements";
+  tabId: number;
+  url: string;
+  title: string;
+  tree: string;
+  isTruncated: boolean;
+  // Where the next part of the tree starts, when there is one
+  nextOffset?: number;
+  elementCount: number;
+  // In CSS pixels
+  viewport: {
+    width: number;
+    height: number;
+    scrollX: number;
+    scrollY: number;
+    pageWidth: number;
+    pageHeight: number;
+  };
+}
+
 export type ExtensionMessage =
   | TabContentExtensionMessage
   | TabsExtensionMessage
@@ -77,7 +118,10 @@ export type ExtensionMessage =
   | FindHighlightExtensionMessage
   | TabsClosedExtensionMessage
   | TabGroupCreatedExtensionMessage
-  | ScreenshotExtensionMessage;
+  | ScreenshotExtensionMessage
+  | TabNavigatedExtensionMessage
+  | WindowResizedExtensionMessage
+  | PageElementsExtensionMessage;
 
 export interface ExtensionError {
   resource: "error";

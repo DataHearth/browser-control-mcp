@@ -48,8 +48,16 @@ const mockBrowser = {
     update: jest.fn(),
     group: jest.fn(),
     captureVisibleTab: jest.fn(),
-    onUpdated: { addListener: jest.fn() },
-    onRemoved: { addListener: jest.fn() },
+    goBack: jest.fn(),
+    goForward: jest.fn(),
+    reload: jest.fn(),
+    onUpdated: { addListener: jest.fn(), removeListener: jest.fn() },
+    onRemoved: { addListener: jest.fn(), removeListener: jest.fn() },
+  },
+  windows: {
+    create: jest.fn(),
+    get: jest.fn(),
+    update: jest.fn(),
   },
   browserAction: {
     setBadgeText: jest.fn().mockResolvedValue(undefined),

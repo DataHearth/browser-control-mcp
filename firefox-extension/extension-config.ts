@@ -70,6 +70,27 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
       "Allows the MCP server to capture a screenshot of a tab, after you authorize that tab with the toolbar button",
     enabledByDefault: true,
   },
+  {
+    id: "navigate-browser-tab",
+    name: "Navigate Browser Tab",
+    description:
+      "Allows the MCP server to load another page, go back, go forward and reload, only in the tabs it opened, including those you asked it to open",
+    enabledByDefault: true,
+  },
+  {
+    id: "resize-browser-window",
+    name: "Resize Browser Window",
+    description:
+      "Allows the MCP server to resize a window that holds only tabs it opened",
+    enabledByDefault: true,
+  },
+  {
+    id: "read-page-elements",
+    name: "Read Page Elements",
+    description:
+      "Allows the MCP server to read the structure of web pages: headings, links, buttons and form fields with their values. The values of fields that a page marks as passwords, one-time codes or payment details are hidden",
+    enabledByDefault: true,
+  },
 ];
 
 // Map command names to tool IDs
@@ -83,6 +104,9 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "find-highlight": "find-highlight-in-browser-tab",
   "group-tabs": "reorder-browser-tabs",
   "capture-screenshot": "capture-tab-screenshot",
+  "navigate-tab": "navigate-browser-tab",
+  "resize-window": "resize-browser-window",
+  "read-page": "read-page-elements",
 };
 
 // Storage schema for tool settings
@@ -267,7 +291,8 @@ export async function setDomainDenyList(domains: string[]): Promise<void> {
  * It rejects when the list cannot be read, so that callers do not act on the page
  */
 export async function isDomainInDenyList(url: string): Promise<boolean> {
-  const domain = new URL(url).hostname.toLowerCase();
+  // "example.com." is the same site as "example.com"
+  const domain = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
   const denyList = await getDomainDenyList();
   return denyList.some((deniedDomain) => {
     const denied = deniedDomain.toLowerCase();

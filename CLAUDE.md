@@ -38,6 +38,10 @@ This is a monorepo with three main components:
 - `mcp-server/browser-api.ts`: WebSocket server the extension connects to
 - `firefox-extension/background.ts`: Extension background script
 - `firefox-extension/message-handler.ts`: Handles server messages and executes browser actions
+- `firefox-extension/navigation.ts`, `own-tabs.ts`, `own-windows.ts`: Opening, navigation and resizing, limited to the server's own tabs
+- `firefox-extension/url-policy.ts`: URLs that may be loaded, and host permission patterns
+- `firefox-extension/page-access.ts`: Checks to pass before a page is read
+- `firefox-extension/page-reader.ts`, `page-agent.ts`: Structure of a page
 - `common/server-messages.ts`: Messages sent from server to extension
 - `common/extension-messages.ts`: Messages sent from extension to server
 
@@ -52,6 +56,27 @@ The extension generates a random secret key that must be configured in the MCP s
 Then every message, errors included, is signed with its direction, both nonces and a sequence number; an invalid one closes the connection. The port keeps a program on another port from relaying the handshake, so a Docker mapping must use the same port on both sides. A server serves one extension at a time and refuses the `Origin` of websites.
 
 The protocol constants are declared twice, in `mcp-server/browser-api.ts` and `firefox-extension/client.ts`. A change to the protocol must raise its version in both, and users must then update the extension and the server together.
+
+### URL policy and host permissions
+
+`url-policy.ts` holds both rules. `checkUrlToLoad()` guards every URL that the server asks to load: `https:`, or `http:` for loopback hosts, without credentials, nor `*` in the host name, nor a host of the deny list. `getHostPattern()` builds the match pattern of a host permission, for the check and for the options page's dialog: without the port, because Firefox grants a pattern with a port but matches no page with it.
+
+`checkTabAccess()` in `page-access.ts` comes before any reading of a page: deny list, then error page or unloaded tab, then the user's permission.
+
+### Own tabs
+
+`own-tabs.ts` keeps in memory the tabs that `open-browser-tab` created, for every connected server. Only those may be navigated, and a window may be resized only when it holds nothing else: the tabs of the user stay as they are.
+
+### Page agent
+
+`page-agent.ts` is a bundle of its own (`dist/page-agent.js`), which `page-reader.ts` injects on demand in the isolated world of content scripts, then calls with JSON arguments. Injecting it again keeps the references.
+
+- Everything it reads is untrusted: page text only enters the tree through `quote()`, so that it cannot forge a line or a reference
+- A reference is `<token>-<n>`, with a random token per document. `resolveReference()` gives its element back, or an error when it is gone
+- It checks `expectedOrigin` itself, since the tab may navigate after the permission check
+- `hasSecretValue()` decides which values are hidden. It only knows what the page marks (type, `autocomplete`, masked text): the texts shown to the user must not promise more
+- A tree longer than one answer goes on with `offset`
+- jsdom has no layout: check a change to what is rendered in a real Firefox
 
 ### Settings storage
 

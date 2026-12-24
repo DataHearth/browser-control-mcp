@@ -1,4 +1,7 @@
-import type { ServerMessageRequest } from "@browser-control-mcp/common";
+import type {
+  CaptureScreenshotServerMessage,
+  ServerMessageRequest,
+} from "@browser-control-mcp/common";
 import { WebsocketClient } from "./client";
 import {
   isCommandAllowed,
@@ -7,6 +10,11 @@ import {
   addAuditLogEntry,
 } from "./extension-config";
 import { hasCaptureConsent, markTabAsAwaitingConsent } from "./capture-consent";
+import { getCaptureRect } from "./capture-region";
+import { navigateTab, openTab } from "./navigation";
+import { resizeWindow } from "./own-windows";
+import { checkTabAccess } from "./page-access";
+import { readPage } from "./page-reader";
 
 // Time to let a newly foregrounded tab paint before capturing it
 const TAB_PAINT_DELAY_MS = 250;
@@ -30,7 +38,11 @@ export class MessageHandler {
 
     switch (req.cmd) {
       case "open-tab":
-        await this.openUrl(req.correlationId, req.url);
+        await this.client.sendResourceToServer({
+          resource: "opened-tab-id",
+          correlationId: req.correlationId,
+          tabId: await openTab(req),
+        });
         break;
       case "close-tabs":
         await this.closeTabs(req.correlationId, req.tabIds);
@@ -64,13 +76,29 @@ export class MessageHandler {
         );
         break;
       case "capture-screenshot":
-        await this.captureScreenshot(
-          req.correlationId,
-          req.tabId,
-          req.format,
-          req.quality,
-          req.scale
-        );
+        await this.captureScreenshot(req.correlationId, req);
+        break;
+      case "navigate-tab":
+        await this.client.sendResourceToServer({
+          resource: "tab-navigated",
+          correlationId: req.correlationId,
+          ...(await navigateTab(req)),
+        });
+        break;
+      case "resize-window":
+        await this.client.sendResourceToServer({
+          resource: "window-resized",
+          correlationId: req.correlationId,
+          ...(await resizeWindow(req)),
+        });
+        break;
+      case "read-page":
+        await this.client.sendResourceToServer({
+          resource: "page-elements",
+          correlationId: req.correlationId,
+          tabId: req.tabId,
+          ...(await readPage(req)),
+        });
         break;
       default:
         const _exhaustiveCheck: never = req;
@@ -83,8 +111,7 @@ export class MessageHandler {
     let contextUrl: string | undefined;
     if ("url" in req && req.url) {
       contextUrl = req.url;
-    }
-    if ("tabId" in req) {
+    } else if ("tabId" in req) {
       try {
         const tab = await browser.tabs.get(req.tabId);
         contextUrl = tab.url;
@@ -102,27 +129,6 @@ export class MessageHandler {
     };
 
     await addAuditLogEntry(auditEntry);
-  }
-
-  private async openUrl(correlationId: string, url: string): Promise<void> {
-    if (!url.startsWith("https://")) {
-      console.error("Invalid URL:", url);
-      throw new Error("Invalid URL");
-    }
-
-    if (await isDomainInDenyList(url)) {
-      throw new Error("Domain in user defined deny list");
-    }
-
-    const tab = await browser.tabs.create({
-      url,
-    });
-
-    await this.client.sendResourceToServer({
-      resource: "opened-tab-id",
-      correlationId,
-      tabId: tab.id,
-    });
   }
 
   private async closeTabs(
@@ -164,31 +170,6 @@ export class MessageHandler {
     });
   }
 
-  // Check that the user has granted permission to access the URL's domain.
-  // This will open the options page with a URL parameter to request permission
-  // and throw an error to indicate that the request cannot proceed until permission is granted.
-  private async checkForUrlPermission(url: string | undefined): Promise<void> {
-    if (url) {
-      const origin = new URL(url).origin;
-      const granted = await browser.permissions.contains({
-        origins: [`${origin}/*`],
-      });
-
-      if (!granted) {
-        // Open the options page with a URL parameter to request permission:
-        const optionsUrl = browser.runtime.getURL("options.html");
-        const urlWithParams = `${optionsUrl}?requestUrl=${encodeURIComponent(
-          url
-        )}`;
-
-        await browser.tabs.create({ url: urlWithParams });
-        throw new Error(
-          `The user has not yet granted permission to access the domain "${origin}". A dialog is now being opened to request permission. If the user grants permission, you can try the request again.`
-        );
-      }
-    }
-  }
-
   private async checkForGlobalPermission(permissions: string[]): Promise<void> {
     const granted = await browser.permissions.contains({
       permissions,
@@ -215,12 +196,7 @@ export class MessageHandler {
     tabId: number,
     offset?: number
   ): Promise<void> {
-    const tab = await browser.tabs.get(tabId);
-    if (tab.url && (await isDomainInDenyList(tab.url))) {
-      throw new Error(`Domain in tab URL is in the deny list`);
-    }
-
-    await this.checkForUrlPermission(tab.url);
+    await checkTabAccess(tabId);
 
     const MAX_CONTENT_LENGTH = 50_000;
     const results = await browser.tabs.executeScript(tabId, {
@@ -322,10 +298,13 @@ export class MessageHandler {
 
   private async captureScreenshot(
     correlationId: string,
-    tabId: number,
-    format: "jpeg" | "png" = "jpeg",
-    quality: number = 70,
-    scale: number = 1
+    {
+      tabId,
+      format = "jpeg",
+      quality = 70,
+      scale = 1,
+      region,
+    }: CaptureScreenshotServerMessage
   ): Promise<void> {
     const tab = await browser.tabs.get(tabId);
 
@@ -356,12 +335,14 @@ export class MessageHandler {
       : await this.activateTabForCapture(tabId, tab.windowId);
 
     try {
+      const rect = region && (await getCaptureRect(tabId, region));
       let dataUrl: string;
       try {
         dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, {
           format,
           quality,
           scale,
+          rect,
         });
       } catch (error) {
         // The browser is the real enforcer of the activeTab grant, so it can still refuse

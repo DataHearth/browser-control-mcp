@@ -2,6 +2,7 @@ import { MessageHandler } from "../message-handler";
 import { WebsocketClient } from "../client";
 import type { ServerMessageRequest } from "@browser-control-mcp/common";
 import { grantCaptureConsent, revokeCaptureConsent } from "../capture-consent";
+import { getAuditLog } from "../extension-config";
 import { setStorage } from "./setup";
 
 // Mock the WebsocketClient
@@ -68,7 +69,7 @@ describe("MessageHandler", () => {
 
         // Assert
         expect(browser.tabs.create).toHaveBeenCalledWith({
-          url: "https://example.com",
+          url: "https://example.com/",
         });
         expect(mockClient.sendResourceToServer).toHaveBeenCalledWith({
           resource: "opened-tab-id",
@@ -77,7 +78,7 @@ describe("MessageHandler", () => {
         });
       });
 
-      it("should throw an error if URL does not start with https://", async () => {
+      it("should throw an error if the URL is not allowed", async () => {
         // Arrange
         const request: ServerMessageRequest = {
           cmd: "open-tab",
@@ -147,7 +148,7 @@ describe("MessageHandler", () => {
 
         // Assert
         expect(browser.tabs.create).toHaveBeenCalledWith({
-          url: "https://allowed.com",
+          url: "https://allowed.com/",
         });
         expect(mockClient.sendResourceToServer).toHaveBeenCalledWith({
           resource: "opened-tab-id",
@@ -362,7 +363,11 @@ describe("MessageHandler", () => {
           correlationId: "test-correlation-id",
         };
 
-        const mockTab = { id: 123, url: "https://example.com" };
+        const mockTab = {
+          id: 123,
+          url: "https://example.com",
+          favIconUrl: "https://example.com/favicon.ico",
+        };
         (browser.tabs.get as jest.Mock).mockResolvedValue(mockTab);
         (browser.permissions.contains as jest.Mock).mockResolvedValue(false);
 
@@ -371,6 +376,32 @@ describe("MessageHandler", () => {
           messageHandler.handleDecodedMessage(request)
         ).rejects.toThrow();
         expect(browser.tabs.executeScript).not.toHaveBeenCalled();
+      });
+
+      it("should ask for a permission without the port, which would match no page", async () => {
+        const url = "https://localhost:8443/app?a=1";
+        const favIconUrl = "https://localhost:8443/favicon.ico";
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 123,
+          url,
+          favIconUrl,
+        });
+        (browser.permissions.contains as jest.Mock).mockResolvedValue(false);
+        (browser.runtime.getURL as jest.Mock).mockReturnValue("options.html");
+
+        await expect(
+          messageHandler.handleDecodedMessage({
+            cmd: "get-tab-content",
+            tabId: 123,
+            correlationId: "test-correlation-id",
+          })
+        ).rejects.toThrow('permission to access "https://localhost".');
+        expect(browser.permissions.contains).toHaveBeenCalledWith({
+          origins: ["https://localhost/*"],
+        });
+        expect(browser.tabs.create).toHaveBeenCalledWith({
+          url: `options.html?requestUrl=${encodeURIComponent(url)}`,
+        });
       });
     });
 
@@ -572,6 +603,69 @@ describe("MessageHandler", () => {
         });
       });
 
+      describe("with a region", () => {
+        const mockTab = {
+          id: 123,
+          url: "https://example.com",
+          windowId: 1,
+          active: true,
+        };
+
+        beforeEach(() => {
+          grantCaptureConsent(123, mockTab.url);
+          (browser.tabs.get as jest.Mock).mockResolvedValue(mockTab);
+          // Width and height of the visible part, then its position in the page
+          (browser.tabs.executeScript as jest.Mock).mockResolvedValue([
+            [1000, 600, 40, 2000],
+          ]);
+        });
+
+        it.each([
+          [
+            "adds the scroll position",
+            { x: 10, y: 20, width: 300, height: 200 },
+            { x: 50, y: 2020, width: 300, height: 200 },
+          ],
+          [
+            "leaves out what is out of view on the right and at the bottom",
+            { x: 900, y: 500, width: 300, height: 200 },
+            { x: 940, y: 2500, width: 100, height: 100 },
+          ],
+          [
+            "leaves out what is out of view on the left and at the top",
+            { x: -10, y: -20, width: 300, height: 200 },
+            { x: 40, y: 2000, width: 290, height: 180 },
+          ],
+        ])("%s", async (_name, region, rect) => {
+          await messageHandler.handleDecodedMessage({ ...request, region });
+          expect(browser.tabs.captureVisibleTab).toHaveBeenCalledWith(
+            1,
+            expect.objectContaining({ rect })
+          );
+        });
+
+        it("should refuse a region that is out of view", async () => {
+          await expect(
+            messageHandler.handleDecodedMessage({
+              ...request,
+              region: { x: 0, y: 600, width: 10, height: 10 },
+            })
+          ).rejects.toThrow(/outside of the visible part.*1000x600/);
+          expect(browser.tabs.captureVisibleTab).not.toHaveBeenCalled();
+        });
+
+        it("should not run a script in a tab without consent", async () => {
+          revokeCaptureConsent(123);
+          await expect(
+            messageHandler.handleDecodedMessage({
+              ...request,
+              region: { x: 0, y: 0, width: 10, height: 10 },
+            })
+          ).rejects.toThrow(/has not authorized/);
+          expect(browser.tabs.executeScript).not.toHaveBeenCalled();
+        });
+      });
+
       it("should foreground a background tab and restore the previous one", async () => {
         // Arrange
         grantCaptureConsent(123, "https://example.com");
@@ -634,6 +728,59 @@ describe("MessageHandler", () => {
         ).rejects.toThrow("Command 'capture-screenshot' is disabled");
         expect(browser.tabs.captureVisibleTab).not.toHaveBeenCalled();
       });
+    });
+
+    describe.each([
+      [
+        { cmd: "navigate-tab", tabId: 1, action: "back" },
+        "navigate-browser-tab",
+      ],
+      [
+        { cmd: "resize-window", tabId: 1, width: 800, height: 600 },
+        "resize-browser-window",
+      ],
+      [{ cmd: "read-page", tabId: 1, filter: "all" }, "read-page-elements"],
+    ] as const)("%j", (command, toolId) => {
+      const request = { ...command, correlationId: "test-correlation-id" };
+
+      it("should be refused when its tool is disabled", async () => {
+        setStorage({ [`toolEnabled:${toolId}`]: false });
+        await expect(
+          messageHandler.handleDecodedMessage(request)
+        ).rejects.toThrow(`Command '${command.cmd}' is disabled`);
+      });
+
+      it("should be written to the audit log", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 1,
+          url: "about:blank",
+        });
+        (browser.tabs.query as jest.Mock).mockResolvedValue([{ id: 1 }]);
+        // The commands themselves fail: these are neither own tabs nor web pages
+        await expect(
+          messageHandler.handleDecodedMessage(request)
+        ).rejects.toThrow();
+        await new Promise((resolve) => setTimeout(resolve));
+        expect(await getAuditLog()).toMatchObject([
+          { command: command.cmd, toolId, url: "about:blank" },
+        ]);
+      });
+    });
+
+    it("should write the requested URL of a navigation to the audit log", async () => {
+      await expect(
+        messageHandler.handleDecodedMessage({
+          cmd: "navigate-tab",
+          tabId: 1,
+          action: "goto",
+          url: "https://example.com/next",
+          correlationId: "test-correlation-id",
+        })
+      ).rejects.toThrow();
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(await getAuditLog()).toMatchObject([
+        { command: "navigate-tab", url: "https://example.com/next" },
+      ]);
     });
   });
 });

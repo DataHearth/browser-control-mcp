@@ -11,6 +11,7 @@ import {
   revokeCaptureConsent,
   showConsentGrantedFeedback,
 } from "./capture-consent";
+import { removeOwnTab } from "./own-tabs";
 
 function initClient(port: number, secret: string): WebsocketClient {
   const wsClient = new WebsocketClient(port, secret);
@@ -93,6 +94,7 @@ initExtension()
     const ports = [...WS_PORT_RANGE, ...(await getExtraPorts())];
     followSecretChanges(ports.map((port) => initClient(port, secret)));
     initCaptureConsentTracking();
+    browser.tabs.onRemoved.addListener(removeOwnTab);
     console.log("Browser extension initialized");
   })
   .catch((error) => {

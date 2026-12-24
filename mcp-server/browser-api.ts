@@ -8,6 +8,14 @@ import type {
   ServerMessageRequest,
   ExtensionError,
   ScreenshotExtensionMessage,
+  NavigateTabServerMessage,
+  OpenTabServerMessage,
+  PageElementsExtensionMessage,
+  ReadPageServerMessage,
+  ResizeWindowServerMessage,
+  ScreenshotRegion,
+  TabNavigatedExtensionMessage,
+  WindowResizedExtensionMessage,
 } from "@browser-control-mcp/common";
 import * as crypto from "crypto";
 import { once } from "events";
@@ -21,6 +29,13 @@ const EXTENSION_RESPONSE_TIMEOUT_MS = 1000;
 // Capturing may foreground the tab, wait for it to paint, encode the image and transfer a
 // payload orders of magnitude larger than the other responses.
 const SCREENSHOT_RESPONSE_TIMEOUT_MS = 10000;
+// Firefox only answers once the page is parsed
+const PAGE_RESPONSE_TIMEOUT_MS = 10000;
+// Opening a window or changing its state is slower than anything done to a tab
+const WINDOW_RESPONSE_TIMEOUT_MS = 10000;
+// Above the time the extension itself waits for a page to load: see LOAD_TIMEOUT_MS in
+// firefox-extension/navigation.ts.
+const NAVIGATION_RESPONSE_TIMEOUT_MS = 25000;
 
 // Keep these equal to their counterparts in firefox-extension/client.ts.
 const PROTOCOL = "browser-control-mcp:v2";
@@ -305,13 +320,63 @@ export class BrowserAPI {
     return typeof address === "object" ? address?.port : undefined;
   }
 
-  async openTab(url: string): Promise<number | undefined> {
+  async openTab(
+    url: string,
+    options: Pick<OpenTabServerMessage, "newWindow" | "width" | "height"> = {}
+  ): Promise<number | undefined> {
     const correlationId = this.sendMessageToExtension({
       cmd: "open-tab",
       url,
+      ...options,
     });
-    const message = await this.waitForResponse(correlationId, "opened-tab-id");
+    const message = await this.waitForResponse(
+      correlationId,
+      "opened-tab-id",
+      options.newWindow ? WINDOW_RESPONSE_TIMEOUT_MS : undefined
+    );
     return message.tabId;
+  }
+
+  async navigateTab(
+    request: Omit<NavigateTabServerMessage, "cmd">
+  ): Promise<TabNavigatedExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "navigate-tab",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "tab-navigated",
+      NAVIGATION_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async resizeWindow(
+    request: Omit<ResizeWindowServerMessage, "cmd">
+  ): Promise<WindowResizedExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "resize-window",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "window-resized",
+      WINDOW_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async readPage(
+    request: Omit<ReadPageServerMessage, "cmd">
+  ): Promise<PageElementsExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "read-page",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "page-elements",
+      PAGE_RESPONSE_TIMEOUT_MS
+    );
   }
 
   async closeTabs(tabIds: number[]) {
@@ -350,7 +415,11 @@ export class BrowserAPI {
       tabId,
       offset,
     });
-    return await this.waitForResponse(correlationId, "tab-content");
+    return await this.waitForResponse(
+      correlationId,
+      "tab-content",
+      PAGE_RESPONSE_TIMEOUT_MS
+    );
   }
 
   async reorderTabs(tabOrder: number[]): Promise<number[]> {
@@ -370,7 +439,8 @@ export class BrowserAPI {
     });
     const message = await this.waitForResponse(
       correlationId,
-      "find-highlight-result"
+      "find-highlight-result",
+      PAGE_RESPONSE_TIMEOUT_MS
     );
     return message.noOfResults;
   }
@@ -396,7 +466,8 @@ export class BrowserAPI {
     tabId: number,
     format: "jpeg" | "png",
     quality: number,
-    scale: number
+    scale: number,
+    region?: ScreenshotRegion
   ): Promise<ScreenshotExtensionMessage> {
     const correlationId = this.sendMessageToExtension({
       cmd: "capture-screenshot",
@@ -404,6 +475,7 @@ export class BrowserAPI {
       format,
       quality,
       scale,
+      region,
     });
     return await this.waitForResponse(
       correlationId,

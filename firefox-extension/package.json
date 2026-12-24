@@ -3,7 +3,7 @@
   "version": "1.5.3",
   "main": "dist/background.js",
   "scripts": {
-    "build": "esbuild background.ts --bundle --outfile=dist/background.js && esbuild options.ts --bundle --outfile=dist/options.js && tailwindcss --input options.css --output dist/options.css --minify",
+    "build": "esbuild background.ts --bundle --outfile=dist/background.js && esbuild options.ts --bundle --outfile=dist/options.js && esbuild page-agent.ts --bundle --outfile=dist/page-agent.js && tailwindcss --input options.css --output dist/options.css --minify",
     "test": "jest"
   },
   "license": "MIT",

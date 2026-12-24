@@ -16,6 +16,7 @@ import {
   getToolNameById,
 } from "./extension-config";
 import { getDxtUrl } from "./dxt-link";
+import { getHostPattern, getSite } from "./url-policy";
 
 const dxtLink = document.getElementById("dxt-link") as HTMLAnchorElement;
 dxtLink.href = getDxtUrl(
@@ -515,8 +516,8 @@ function initializeCollapsibleSections() {
 }
 
 function showPermissionRequest(url: string) {
-  const domain = new URL(url).hostname;
-  const origin = new URL(url).origin;
+  const site = getSite(url);
+  const hostPattern = getHostPattern(url);
 
   // Show the modal and hide the main content
   const modal = document.getElementById("permission-modal") as HTMLDivElement;
@@ -530,12 +531,12 @@ function showPermissionRequest(url: string) {
     "permission-text"
   ) as HTMLParagraphElement;
 
-  // Set the domain in the modal
-  domainElement.textContent = domain;
+  // Set the site in the modal
+  domainElement.textContent = site;
 
   // Update permission text for URL permission
   permissionText.textContent =
-    "This will allow the extension to interact with pages on this domain as requested by the MCP server.";
+    "This will allow the extension to interact with every page of this host, on every port, as requested by the MCP server. It can read their text, their links and what their form fields contain.";
 
   // Show modal and blur main content
   modal.classList.remove("hidden");
@@ -545,7 +546,7 @@ function showPermissionRequest(url: string) {
   const handleGrant = async () => {
     try {
       const granted = await browser.permissions.request({
-        origins: [`${origin}/*`],
+        origins: [hostPattern],
       });
 
       if (granted) {
@@ -690,8 +691,12 @@ document.addEventListener("DOMContentLoaded", () => {
   const requestPermissions = params.get("requestPermissions");
 
   if (requestUrl) {
-    // Show UI for requesting permission for this specific URL
-    showPermissionRequest(requestUrl);
+    // Show UI for requesting permission for the site of this URL
+    try {
+      showPermissionRequest(requestUrl);
+    } catch (error) {
+      console.error("Error parsing requestUrl:", error);
+    }
   } else if (requestPermissions) {
     // Show UI for requesting global permissions
     try {

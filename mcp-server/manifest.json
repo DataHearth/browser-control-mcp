@@ -48,7 +48,19 @@
   "tools": [
     {
       "name": "open-browser-tab",
-      "description": "Open a new tab in the browser"
+      "description": "Open a new tab in the browser, or a new window"
+    },
+    {
+      "name": "navigate-browser-tab",
+      "description": "Load another page, go back, go forward or reload, in a tab opened by this server"
+    },
+    {
+      "name": "resize-browser-window",
+      "description": "Resize a browser window that holds only tabs opened by this server"
+    },
+    {
+      "name": "read-page-elements",
+      "description": "Read the structure of a webpage: headings, links, buttons and form fields with their values (requires user consent)"
     },
     {
       "name": "close-browser-tabs",
@@ -80,7 +92,7 @@
     },
     {
       "name": "capture-tab-screenshot",
-      "description": "Capture a screenshot of the visible area of a browser tab (requires per-tab user consent)"
+      "description": "Capture a screenshot of the visible area of a browser tab, or of a part of it (requires per-tab user consent)"
     }
   ]
 }
