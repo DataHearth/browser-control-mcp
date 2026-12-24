@@ -196,12 +196,17 @@ export class MessageHandler {
     tabId: number,
     offset?: number
   ): Promise<void> {
-    await checkTabAccess(tabId);
+    const { origin } = new URL(await checkTabAccess(tabId));
 
     const MAX_CONTENT_LENGTH = 50_000;
     const results = await browser.tabs.executeScript(tabId, {
       code: `
       (function () {
+        // The tab may have navigated since its URL was checked
+        if (location.origin !== ${JSON.stringify(origin)}) {
+          return null;
+        }
+
         function getLinks() {
           const linkElements = document.querySelectorAll('a[href]');
           return Array.from(linkElements).map(el => ({
@@ -233,6 +238,11 @@ export class MessageHandler {
       })();
     `,
     });
+    if (!results[0]) {
+      throw new Error(
+        `Tab ${tabId} went to another site before its page could be read. Check its URL, then try again.`
+      );
+    }
     const { isTruncated, fullText, links, totalLength } = results[0];
     await this.client.sendResourceToServer({
       resource: "tab-content",

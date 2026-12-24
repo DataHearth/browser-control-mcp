@@ -378,6 +378,27 @@ describe("MessageHandler", () => {
         expect(browser.tabs.executeScript).not.toHaveBeenCalled();
       });
 
+      it("should not read the page of another site that replaced the checked one", async () => {
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 123,
+          url: "https://example.com",
+        });
+        (browser.permissions.contains as jest.Mock).mockResolvedValue(true);
+        // Runs in the test page, which is not on example.com
+        (browser.tabs.executeScript as jest.Mock).mockImplementation(
+          async (_tabId, { code }) => [window.eval(code)]
+        );
+
+        await expect(
+          messageHandler.handleDecodedMessage({
+            cmd: "get-tab-content",
+            tabId: 123,
+            correlationId: "test-correlation-id",
+          })
+        ).rejects.toThrow("went to another site");
+        expect(mockClient.sendResourceToServer).not.toHaveBeenCalled();
+      });
+
       it("should ask for a permission without the port, which would match no page", async () => {
         const url = "https://localhost:8443/app?a=1";
         const favIconUrl = "https://localhost:8443/favicon.ico";
