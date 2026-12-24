@@ -1,11 +1,15 @@
 import type {
   ActionDoneExtensionMessage,
+  CheckUploadServerMessage,
   ClickElementServerMessage,
+  DragElementServerMessage,
+  HoverElementServerMessage,
   OpenedTab,
   PressKeyServerMessage,
   ScrollPageServerMessage,
   SelectOptionsServerMessage,
   TypeTextServerMessage,
+  UploadFilesServerMessage,
 } from "@browser-control-mcp/common";
 import { isDomainInDenyList } from "./extension-config";
 import { ClosedTabError, getPageState, waitForNavigation } from "./navigation";
@@ -32,16 +36,26 @@ const LATE_ANSWER_TIMEOUT_MS = 1000;
 
 type ActionServerMessage =
   | ClickElementServerMessage
+  | HoverElementServerMessage
+  | DragElementServerMessage
   | TypeTextServerMessage
   | SelectOptionsServerMessage
-  | PressKeyServerMessage;
+  | PressKeyServerMessage
+  | UploadFilesServerMessage;
 
 type ActionOutcome = Omit<
   ActionDoneExtensionMessage,
   "resource" | "correlationId" | "tabId"
 >;
 
-type ActionMethod = "click" | "typeText" | "selectOptions" | "pressKey";
+type ActionMethod =
+  | "click"
+  | "hover"
+  | "drag"
+  | "typeText"
+  | "selectOptions"
+  | "pressKey"
+  | "upload";
 
 /**
  * Acts on an element of an own tab, on the same conditions as reading its page
@@ -49,43 +63,105 @@ type ActionMethod = "click" | "typeText" | "selectOptions" | "pressKey";
 export async function performAction(
   request: ActionServerMessage
 ): Promise<ActionOutcome> {
-  const { tabId, ref } = request;
+  const { tabId } = request;
   const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
   const { origin: expectedOrigin, hostname } = await reachPage(tabId, deadline);
-  const target = { expectedOrigin, ref };
   // Users test their own applications there
   const allowSecretFields = isLoopbackHost(hostname);
 
   switch (request.cmd) {
     case "click-element": {
-      const info = await inspectTarget(tabId, target, deadline);
-      const options = { ...target, expectedTargetUrl: info.targetUrl };
-      return act(tabId, "click", options, info);
+      const { target, button, count } = request;
+      const options = { expectedOrigin, target, button };
+      const info = await inspectTarget(tabId, options, deadline);
+      return act(
+        tabId,
+        "click",
+        {
+          ...options,
+          count,
+          expectedRef: info.ref,
+          expectedTargetUrl: info.targetUrl,
+        },
+        info
+      );
     }
+    case "hover-element":
+      return act(tabId, "hover", { expectedOrigin, target: request.target });
+    case "drag-element":
+      return act(tabId, "drag", {
+        expectedOrigin,
+        from: request.from,
+        to: request.to,
+      });
     case "press-key": {
-      const options = { ...target, key: request.key };
+      const { ref, key, modifiers, repeat } = request;
+      const press = { key, modifiers, repeat };
+      const options = { expectedOrigin, ref, press };
       const info = await inspectTarget(tabId, options, deadline);
       return act(
         tabId,
         "pressKey",
-        { ...options, expectedTargetUrl: info.targetUrl },
+        { ...options, allowSecretFields, expectedTargetUrl: info.targetUrl },
         info
       );
     }
     case "type-text":
       return act(tabId, "typeText", {
-        ...target,
+        expectedOrigin,
+        ref: request.ref,
         text: request.text,
         mode: request.mode,
         allowSecretFields,
       });
     case "select-options":
       return act(tabId, "selectOptions", {
-        ...target,
+        expectedOrigin,
+        ref: request.ref,
         options: request.options,
         allowSecretFields,
       });
+    case "upload-files": {
+      const { ref, files } = request;
+      const info = await inspectUpload(request, expectedOrigin, deadline);
+      return act(tabId, "upload", { expectedOrigin, ref, files }, info);
+    }
   }
+}
+
+/**
+ * Checks all that can be before the server sends the content of files
+ */
+export async function checkUpload(
+  request: CheckUploadServerMessage
+): Promise<void> {
+  const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
+  const { origin } = await reachPage(request.tabId, deadline);
+  await inspectUpload(request, origin, deadline);
+}
+
+async function inspectUpload(
+  { tabId, ref, files }: CheckUploadServerMessage | UploadFilesServerMessage,
+  expectedOrigin: string,
+  deadline: number
+): Promise<TargetInfo> {
+  const options = {
+    expectedOrigin,
+    ref,
+    files: files.map(({ name, type, lastModified }) => ({
+      name,
+      type,
+      lastModified,
+    })),
+  };
+  return getValue(
+    tabId,
+    await answerInTime(
+      tabId,
+      callPageAgent(tabId, "checkUpload", options, deadline),
+      deadline
+    )
+  );
 }
 
 /**

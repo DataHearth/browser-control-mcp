@@ -469,7 +469,12 @@ const slowCalls: [string, number, () => Promise<unknown>][] = [
   [
     "action-done",
     25000,
-    () => api.performAction({ cmd: "press-key", tabId: 1, key: "Escape" }),
+    () =>
+      api.performAction({
+        cmd: "hover-element",
+        tabId: 1,
+        target: { ref: "a-1" },
+      }),
   ],
   ["page-scrolled", 25000, () => api.scrollPage({ tabId: 1 })],
 ];
@@ -491,15 +496,107 @@ for (const [resource, timeout, call] of slowCalls) {
   });
 }
 
+const upload = {
+  tabId: 1,
+  ref: "a-1",
+  files: [
+    {
+      name: "a.txt",
+      type: "text/plain",
+      lastModified: 5,
+      data: "cHJpdmF0ZQ==",
+    },
+  ],
+};
+
+test("sends the content of files once the extension accepted the rest", async () => {
+  const { socket, nextFrame, createFrame } = await connectExtension();
+  let isRead = false;
+  const uploaded = api.uploadFiles({ tabId: 1, ref: "a-1" }, async () => {
+    isRead = true;
+    return upload.files;
+  });
+  const respond = (sequence: number, resource: string, correlationId: string) =>
+    socket.send(
+      JSON.stringify(createFrame(sequence, { resource, correlationId }))
+    );
+  const first = (await nextFrame()).payload;
+  assert.equal(first.cmd, "check-upload");
+  assert.deepEqual(first.files, []);
+  assert.equal(isRead, false);
+  respond(1, "upload-checked", first.correlationId);
+  const check = (await nextFrame()).payload;
+  assert.deepEqual(check, {
+    cmd: "check-upload",
+    correlationId: check.correlationId,
+    tabId: 1,
+    ref: "a-1",
+    files: [{ name: "a.txt", type: "text/plain", lastModified: 5 }],
+  });
+  respond(2, "upload-checked", check.correlationId);
+  const { correlationId, ...command } = (await nextFrame()).payload;
+  assert.deepEqual(command, { cmd: "upload-files", ...upload });
+  respond(3, "action-done", correlationId);
+  await uploaded;
+});
+
+test("does not read the files that the extension would refuse", async () => {
+  const extension = await connectExtension();
+  const { socket, nextFrame, createFrame } = extension;
+  const readFiles = () => assert.fail("The files were read");
+  const refused = assert.rejects(
+    api.uploadFiles({ tabId: 1, ref: "a-1" }, readFiles),
+    /disabled/
+  );
+  const { correlationId } = (await nextFrame()).payload;
+  const errorMessage = "The tool is disabled";
+  socket.send(
+    JSON.stringify(
+      createFrame(1, { resource: "error", correlationId, errorMessage })
+    )
+  );
+  await refused;
+  await assertServes(extension, 2);
+});
+
+test("keeps the content of files that the extension refuses", async () => {
+  const extension = await connectExtension();
+  const { socket, nextFrame, createFrame } = extension;
+  const refused = assert.rejects(
+    api.uploadFiles({ tabId: 1, ref: "a-1" }, async () => upload.files),
+    /takes a single file/
+  );
+  const { correlationId: first } = (await nextFrame()).payload;
+  const checked = { resource: "upload-checked", correlationId: first };
+  socket.send(JSON.stringify(createFrame(1, checked)));
+  const { correlationId } = (await nextFrame()).payload;
+  const errorMessage = "That field takes a single file";
+  socket.send(
+    JSON.stringify(
+      createFrame(2, { resource: "error", correlationId, errorMessage })
+    )
+  );
+  await refused;
+  // The next message is another command
+  await assertServes(extension, 3);
+});
+
 test("sends the options of the commands", async () => {
   const { nextFrame } = await connectExtension();
   const region = { x: 1, y: 2, width: 3, height: 4 };
+  const click = {
+    cmd: "click-element",
+    tabId: 1,
+    target: { x: 5, y: 6 },
+    button: "left",
+    count: 2,
+  } as const;
   const calls = [
     api.openTab("https://example.com", { newWindow: true, width: 800 }),
     api.navigateTab({ tabId: 1, action: "goto", url: "https://example.com" }),
     api.readPage({ tabId: 1, filter: "interactive", ref: "a-1" }),
     api.captureScreenshot(1, "png", 70, 1, region),
-    api.performAction({ cmd: "click-element", tabId: 1, ref: "a-1" }),
+    api.performAction(click),
     api.scrollPage({ tabId: 1, direction: "up", amount: 10 }),
   ];
   calls.forEach((call) => call.catch(() => {}));
@@ -525,7 +622,7 @@ test("sends the options of the commands", async () => {
       scale: 1,
       region,
     },
-    { cmd: "click-element", tabId: 1, ref: "a-1" },
+    click,
     { cmd: "scroll-page", tabId: 1, direction: "up", amount: 10 },
   ]) {
     const { correlationId, ...command } = (await nextFrame()).payload;

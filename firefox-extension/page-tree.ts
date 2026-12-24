@@ -251,6 +251,31 @@ export function tagOf(element: Element): string {
   }
 }
 
+/**
+ * Gets the shadow root of an element, closed or not: a click goes through what a closed one holds
+ * all the same. Firefox only gives those to extensions.
+ */
+export const shadowRootOf = (element: Element): ShadowRoot | null =>
+  // The copy that the "use" of a drawing shows is not a part of the page
+  tagOf(element) === ""
+    ? null
+    : (
+        element as unknown as Record<
+          "openOrClosedShadowRoot",
+          ShadowRoot | null
+        >
+      ).openOrClosedShadowRoot;
+
+// assignedSlot hides the slots of closed shadow roots
+function slotOf(element: Element): Element | null {
+  const root = element.parentElement && shadowRootOf(element.parentElement);
+  const isSlotOfElement = (slot: HTMLSlotElement) =>
+    slot.assignedNodes().includes(element);
+  return root?.mode === "closed"
+    ? (Array.from(root.querySelectorAll("slot")).find(isSlotOfElement) ?? null)
+    : element.assignedSlot;
+}
+
 export const collapseSpaces = (text: string): string =>
   text.replace(/\s+/g, " ").trim();
 
@@ -339,7 +364,7 @@ export function watchPasswordFields(root: Document | ShadowRoot): void {
       attributeOldValue: true,
     });
     for (const element of next.querySelectorAll("*")) {
-      const shadowRoot = element.shadowRoot;
+      const shadowRoot = shadowRootOf(element);
       if (shadowRoot) {
         roots.push(shadowRoot);
       }
@@ -542,13 +567,13 @@ export function* flatChildren(element: Element): Generator<Node, undefined> {
       return;
     }
   }
-  const parent = element.shadowRoot ?? element;
+  const parent = shadowRootOf(element) ?? element;
   for (let child = parent.firstChild; child; child = child.nextSibling) {
     yield child;
   }
 }
 
-const isEditingHost = (element: Element): boolean =>
+export const isEditingHost = (element: Element): boolean =>
   ["", "true", "plaintext-only"].includes(
     element.getAttribute("contenteditable")?.toLowerCase() ?? "false"
   );
@@ -621,6 +646,19 @@ function implicitRoleOf(element: Element, tag: string): string | null {
       return Object.hasOwn(ROLE_BY_TAG, tag) ? ROLE_BY_TAG[tag] : null;
   }
 }
+
+/**
+ * Tells whether an element is what the user means to act on, rather than a part or a container
+ * of it
+ */
+export const isInteractive = (element: Element): boolean =>
+  tagOf(element) === "label" ||
+  INTERACTIVE_ROLES.has(roleOf(element, tagOf(element)) ?? "") ||
+  element.hasAttribute("onclick") ||
+  Number(element.getAttribute("tabindex") ?? -1) >= 0;
+
+export const isFileField = (element: Element): boolean =>
+  tagOf(element) === "input" && (element as HTMLInputElement).type === "file";
 
 /* Names */
 
@@ -1021,7 +1059,7 @@ function linkTargetOf(element: Element, tag: string): string[] {
 export function focusedElement(): Element | null {
   let focused = document.activeElement;
   while (focused) {
-    const inner = focused.shadowRoot?.activeElement;
+    const inner = shadowRootOf(focused)?.activeElement;
     if (!inner) {
       break;
     }
@@ -1118,12 +1156,13 @@ export class TreeWriter {
     const style = getComputedStyle(element);
     const ownRendering = renderingOf(element, style);
     if (ownRendering === "skipped" && !isRequested) {
+      this.writeHiddenFileFields(element, parent);
       return null;
     }
     const clipping = clippingOf(style, parent.clipping);
     const rendering = clipping ? "clipped" : ownRendering;
     const tag = tagOf(element);
-    const shadowRoot = element.shadowRoot;
+    const shadowRoot = shadowRootOf(element);
     if (shadowRoot) {
       watchPasswordFields(shadowRoot);
     }
@@ -1152,8 +1191,10 @@ export class TreeWriter {
     }
 
     let name: Name | null = null;
+    // Pages hide these behind a button, which only opens Firefox's own dialog
+    const isHiddenFileField = rendering !== "rendered" && isFileField(element);
     let isWritten = isRequested;
-    if (rendering === "rendered" || isRequested) {
+    if (rendering === "rendered" || isRequested || isHiddenFileField) {
       const isCandidate =
         isRequested ||
         isControl ||
@@ -1202,6 +1243,7 @@ export class TreeWriter {
           ...(isClickable ? ["clickable"] : []),
           ...(element === this.focused ? ["focused"] : []),
           ...(isInert ? ["inert"] : []),
+          ...(isHiddenFileField ? ["not rendered"] : []),
           ...statesOf(element, tag, role ?? ""),
           ...(hiddenControl ? describeHiddenControl(hiddenControl) : []),
           ...(tag === "input" && role === "textbox"
@@ -1246,6 +1288,14 @@ export class TreeWriter {
       hasPointer,
       clipping: clippingOfContent(style, ownRendering === "clipped", clipping),
     };
+  }
+
+  private writeHiddenFileFields(root: Element, parent: Frame): void {
+    for (const field of [root, ...root.querySelectorAll("input")]) {
+      if (isFileField(field) && !this.isTruncated) {
+        this.visit(field, parent, true);
+      }
+    }
   }
 
   private flushText(depth: number): void {
@@ -1299,7 +1349,7 @@ export function pathOf(element: Element): Element[] {
   while (node) {
     if (isElement(node)) {
       path.push(node);
-      node = node.assignedSlot ?? node.parentNode;
+      node = slotOf(node) ?? node.parentNode;
     } else {
       node = node instanceof ShadowRoot ? node.host : null;
     }

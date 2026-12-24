@@ -11,11 +11,12 @@ import type {
   PageSnapshot,
   ReadPageOptions,
 } from "./page-agent-types";
-import { click, inspectClick } from "./page-click";
+import { click, hover, inspectClick } from "./page-click";
+import { drag } from "./page-drag";
 import { selectOptions, typeText } from "./page-fields";
 import { inspectKey, pressKey } from "./page-keys";
 import { scroll } from "./page-scroll";
-import { getElement } from "./page-target";
+import { getElement, watchDeparture } from "./page-target";
 import {
   clip,
   collapseSpaces,
@@ -28,6 +29,7 @@ import {
   TreeWriter,
   watchPasswordFields,
 } from "./page-tree";
+import { checkUpload, upload } from "./page-upload";
 
 export { resolveReference };
 
@@ -76,25 +78,59 @@ function readPage(options: ReadPageOptions): PageSnapshot {
   };
 }
 
+interface Origin {
+  expectedOrigin: string;
+}
+
 // What every call starts with: the tab may have gone to another site since the extension checked
 // the user's permission.
-function asMethod<O extends { expectedOrigin: string }, T>(
+function start({ expectedOrigin }: Origin): void {
+  if (location.origin !== expectedOrigin) {
+    throw new Error(
+      "The tab went to another site in the meantime, so nothing was done. Check the tab's URL, then try again."
+    );
+  }
+  startReading();
+}
+
+const createFailure = (error: unknown): PageAgentResult<never> => ({
+  ok: false,
+  error: error instanceof Error ? error.message : String(error),
+});
+
+function asMethod<O, T>(
   action: (options: O) => T
-): (options: O) => PageAgentResult<T> {
+): (options: O & Origin) => PageAgentResult<T> {
   return (options) => {
     try {
-      if (location.origin !== options.expectedOrigin) {
-        throw new Error(
-          "The tab went to another site in the meantime, so nothing was done. Check the tab's URL, then try again."
-        );
-      }
-      startReading();
+      start(options);
       return { ok: true, value: action(options) };
     } catch (error) {
-      return {
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      };
+      return createFailure(error);
+    }
+  };
+}
+
+let isActing = false;
+
+function asLongMethod<O, T>(
+  action: (options: O) => Promise<T>
+): (options: O & Origin) => Promise<PageAgentResult<T>> {
+  return async (options) => {
+    if (isActing) {
+      return createFailure(
+        "Another action is still under way in that page, so nothing was done. Wait for its answer, then try again."
+      );
+    }
+    isActing = true;
+    try {
+      start(options);
+      const value = await watchDeparture(() => action(options));
+      return { ok: true, value };
+    } catch (error) {
+      return createFailure(error);
+    } finally {
+      isActing = false;
     }
   };
 }
@@ -103,13 +139,17 @@ if (!Object.hasOwn(globalThis, GLOBAL_NAME)) {
   watchPasswordFields(document);
   const agent: PageAgent = {
     readPage: asMethod(readPage),
-    inspectTarget: asMethod(({ key, ...options }) =>
-      key ? inspectKey({ ...options, key }) : inspectClick(options)
+    inspectTarget: asMethod((options) =>
+      "press" in options ? inspectKey(options) : inspectClick(options)
     ),
-    click: asMethod(click),
+    click: asLongMethod(click),
+    hover: asMethod(hover),
+    drag: asLongMethod(drag),
     typeText: asMethod(typeText),
     selectOptions: asMethod(selectOptions),
-    pressKey: asMethod(pressKey),
+    pressKey: asLongMethod(pressKey),
+    checkUpload: asMethod(checkUpload),
+    upload: asLongMethod(upload),
     describeElement: asMethod(({ ref }) => ({
       element: lineOf(getElement(ref)),
     })),

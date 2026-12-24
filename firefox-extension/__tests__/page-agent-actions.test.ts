@@ -1,4 +1,10 @@
-import type { PageAgent, PageAgentResult } from "../page-agent-types";
+import type {
+  KeyPress,
+  MouseButton,
+  MouseTarget,
+  PageAgent,
+  PageAgentResult,
+} from "../page-agent-types";
 
 // jsdom has no layout. Every element is on a line of its own, in the order of the document.
 const LINE_HEIGHT = 10;
@@ -44,6 +50,10 @@ Element.prototype.matches = function (this: Element, selectors: string) {
       ? this.localName === "a" && animatedUrlOf(this) !== null
       : this.hasAttribute("href");
   }
+  // jsdom has neither popovers nor modal dialogs
+  if (/:popover-open|:modal/.test(selectors)) {
+    return this.hasAttribute("data-open");
+  }
   return matches.call(this, selectors);
 };
 Object.defineProperty(SVGElement.prototype, "href", {
@@ -63,7 +73,63 @@ globalThis.getComputedStyle = (element) => {
 };
 
 // Missing in jsdom, as are formAction and formMethod
+globalThis.MouseEvent = class extends MouseEvent {
+  movementX: number;
+  movementY: number;
+  constructor(type: string, init: MouseEventInit = {}) {
+    super(type, init);
+    this.movementX = init.movementX ?? 0;
+    this.movementY = init.movementY ?? 0;
+  }
+};
 globalThis.PointerEvent ??= class extends MouseEvent {} as typeof PointerEvent;
+globalThis.DragEvent ??= class extends MouseEvent {
+  dataTransfer: DataTransfer | null;
+  constructor(type: string, init: DragEventInit = {}) {
+    super(type, init);
+    this.dataTransfer = init.dataTransfer ?? null;
+  }
+} as typeof DragEvent;
+globalThis.DataTransfer ??= class {
+  effectAllowed = "uninitialized";
+  dropEffect = "none";
+  files: File[] = [];
+  items = { add: (file: File) => this.files.push(file) };
+  private texts = new Map<string, string>();
+  get types() {
+    return [...this.texts.keys(), ...(this.files.length > 0 ? ["Files"] : [])];
+  }
+  setData = (type: string, text: string) => this.texts.set(type, text);
+  getData = (type: string) => this.texts.get(type) ?? "";
+} as unknown as typeof DataTransfer;
+globalThis.MessageChannel ??= class {
+  port1 = { onmessage: () => {}, close: () => {} };
+  port2 = { postMessage: () => setTimeout(() => this.port1.onmessage()) };
+} as unknown as typeof MessageChannel;
+// jsdom only takes lists of its own, which scripts cannot make
+const heldFiles = new WeakMap<Element, FileList>();
+Object.defineProperty(HTMLInputElement.prototype, "files", {
+  configurable: true,
+  get(this: Element) {
+    return heldFiles.get(this) ?? [];
+  },
+  set(this: Element, files: FileList) {
+    heldFiles.set(this, files);
+  },
+});
+document.execCommand = jest.fn((command: string) => {
+  const field = document.activeElement as HTMLInputElement;
+  const { value, selectionStart, selectionEnd } = field;
+  const isBackward = command === "delete";
+  let [start, end] = [selectionStart ?? 0, selectionEnd ?? 0];
+  if (start === end) {
+    start = Math.max(start - Number(isBackward), 0);
+    end += Number(!isBackward);
+  }
+  field.value = value.slice(0, start) + value.slice(end);
+  field.setSelectionRange(start, start);
+  return true;
+});
 
 const globals = globalThis as unknown as { browserControlPageAgent: PageAgent };
 const agent = () => globals.browserControlPageAgent;
@@ -104,10 +170,44 @@ const valueOf = <T>(result: PageAgentResult<T>): T => {
   }
   return result.value;
 };
-const errorOf = <T>(result: PageAgentResult<T>): string | undefined =>
+const errorOf = (result: PageAgentResult<unknown>): string | undefined =>
   result.ok ? undefined : result.error;
 
-const click = (selector: string) => agent().click(target(selector));
+interface ClickOptions {
+  button?: MouseButton;
+  count?: 1 | 2;
+}
+// As the extension does: what is found first must be what gets the click
+const clickOn = async (
+  target: MouseTarget,
+  { button = "left", count = 1 }: ClickOptions = {},
+  // What the page does in between
+  change = () => {}
+) => {
+  const options = { expectedOrigin, target, button };
+  const found = agent().inspectTarget(options);
+  if (!found.ok) {
+    return found;
+  }
+  change();
+  return agent().click({
+    ...options,
+    count,
+    expectedRef: found.value.ref,
+    expectedTargetUrl: found.value.targetUrl,
+  });
+};
+const click = (selector: string, options?: ClickOptions) =>
+  clickOn({ ref: refOf(selector) }, options);
+const pointOf = (selector: string) => {
+  const { top } = get(selector).getBoundingClientRect();
+  return { x: 5, y: top + 5 };
+};
+
+const pressOf = (keys: string, repeat = 1): KeyPress => {
+  const [key, ...modifiers] = keys.split("+").reverse();
+  return { key, modifiers: modifiers.reverse(), repeat } as KeyPress;
+};
 const type = (
   selector: string,
   text: string,
@@ -162,27 +262,60 @@ afterEach(() => {
 });
 
 describe("actions of the page agent", () => {
-  it("should do nothing in a page of another origin", () => {
+  it("should do nothing in a page of another origin", async () => {
     document.body.innerHTML = `<button>Go</button>`;
     const events = recordEvents("click");
     const { ref } = target("button");
 
-    const options = { ref, expectedOrigin: "https://other.test" };
-    expect(errorOf(agent().click(options))).toMatch(/went to another site/);
-    expect(errorOf(agent().inspectTarget(options))).toMatch(/another site/);
-    expect(errorOf(agent().scroll(options))).toMatch(/another site/);
+    const other = { expectedOrigin: "https://other.test" };
+    const press = pressOf("Enter");
+    const file = { name: "a", type: "", lastModified: 0, data: "" };
+    const options = { target: { ref }, button: "left" } as const;
+    for (const answer of [
+      agent().inspectTarget({ ...other, ...options }),
+      agent().click({ ...other, ...options, count: 1, expectedRef: ref }),
+      agent().hover({ ...other, target: { ref } }),
+      agent().drag({ ...other, from: { ref }, to: { ref } }),
+      agent().pressKey({ ...other, ref, press, allowSecretFields: false }),
+      agent().checkUpload({ ...other, ref, files: [file] }),
+      agent().upload({ ...other, ref, files: [file] }),
+      agent().scroll({ ...other, ref }),
+    ]) {
+      expect(errorOf(await answer)).toMatch(/went to another site/);
+    }
     expect(events).toEqual([]);
   });
 
-  it("should refuse an unknown or missing reference", () => {
-    const options = { expectedOrigin, ref: "abc-1" };
-    expect(errorOf(agent().click(options))).toMatch(/Stale reference/);
-    expect(errorOf(agent().click({ expectedOrigin }))).toMatch(/missing/);
+  it("should refuse an unknown or missing reference", async () => {
+    expect(errorOf(await clickOn({ ref: "abc-1" }))).toMatch(/Stale reference/);
+    expect(errorOf(agent().describeElement({ expectedOrigin }))).toMatch(
+      /missing/
+    );
+  });
+
+  it("should refuse an action while another one is under way", async () => {
+    document.body.innerHTML = `<button id="a">x</button><button id="b">y</button>`;
+    const events = recordEvents("dblclick");
+    const [first, second] = [click("#a", { count: 2 }), click("#b")];
+    expect(errorOf(await second)).toMatch(/still under way/);
+    valueOf(await first);
+    valueOf(await click("#b", { count: 2 }));
+    expect(events).toEqual(["dblclick@a", "dblclick@b"]);
   });
 
   describe("where an activation leads", () => {
-    const urlOf = (selector: string, key?: "Enter" | "Space" | "Escape") =>
-      valueOf(agent().inspectTarget({ ...target(selector), key })).targetUrl;
+    const inspect = (selector: string, keys?: string) =>
+      agent().inspectTarget(
+        keys
+          ? { ...target(selector), press: pressOf(keys) }
+          : {
+              expectedOrigin,
+              target: { ref: refOf(selector) },
+              button: "left",
+            }
+      );
+    const urlOf = (selector: string, keys?: string) =>
+      valueOf(inspect(selector, keys)).targetUrl;
 
     it.each([
       [`<a id="x" href="https://a.test/p">x</a>`, "https://a.test/p"],
@@ -263,6 +396,20 @@ describe("actions of the page agent", () => {
       ],
       [`<a id="x" href="/p">x</a>`, "Enter", "/p"],
       [`<a id="x" href="/p">x</a>`, "Space", undefined],
+      [`<a id="x" href="/p">x</a>`, "ctrl+Enter", undefined],
+      [`<a id="x" href="/p">x</a>`, "shift+Enter", undefined],
+      [`<form action="/f"><input id="x"></form>`, "shift+Enter", "/f"],
+      [`<form action="/f"><input id="x"></form>`, "ctrl+Enter", undefined],
+      [
+        `<form action="/f"><button id="x">Go</button></form>`,
+        "alt+Space",
+        "/f",
+      ],
+      [
+        `<input type="radio" name="r" id="x"><a href="/p"><input type="radio" name="r"></a>`,
+        "ArrowDown",
+        "/p",
+      ],
     ] as const)("should tell it for %s and %s", (html, key, path) => {
       document.body.innerHTML = html;
       expect(urlOf("#x", key)).toBe(path && `${expectedOrigin}${path}`);
@@ -281,8 +428,7 @@ describe("actions of the page agent", () => {
 
     it("should show the address that is checked", () => {
       document.body.innerHTML = `<svg><a id="x" href="/p" data-animated="https://a.test/"></a></svg><math><mi id="y" href="/q">x</mi></math>`;
-      const lineOf = (selector: string) =>
-        valueOf(agent().inspectTarget(target(selector))).element;
+      const lineOf = (selector: string) => valueOf(inspect(selector)).element;
       expect(lineOf("#x")).toMatch(/^link .*href="https:\/\/a\.test\/"$/);
       expect(lineOf("#y")).toMatch(/^link "x" .*href="http.*\/q"$/);
     });
@@ -291,38 +437,84 @@ describe("actions of the page agent", () => {
       document.body.innerHTML = `<a href="/p"><form action="/f"><button>x</button></form></a>`;
       // The parser does not allow it, scripts do
       get("a").append(get("form"));
-      expect(errorOf(agent().inspectTarget(target("button")))).toMatch(
+      expect(errorOf(inspect("button"))).toMatch(
         /both follows a link and sends a form/
       );
     });
 
-    it("should not activate what leads elsewhere than expected", () => {
+    it("should not activate what leads elsewhere than expected", async () => {
       document.body.innerHTML = `<a href="/p">x</a>`;
       const events = recordEvents("click", "keypress");
-      const options = { ...target("a"), expectedTargetUrl: "https://a.test/" };
+      const ref = refOf("a");
 
-      expect(errorOf(agent().click(options))).toMatch(/changed where/);
-      expect(errorOf(agent().click(target("a")))).toMatch(/changed where/);
-      expect(errorOf(agent().pressKey({ ...options, key: "Enter" }))).toMatch(
-        /changed where/
-      );
+      for (const expectedTargetUrl of ["https://a.test/", undefined]) {
+        const options = { expectedOrigin, expectedTargetUrl };
+        const click = agent().click({
+          ...{ ...options, target: { ref }, expectedRef: ref },
+          ...{ button: "left", count: 1 },
+        });
+        expect(errorOf(await click)).toMatch(/changed where/);
+        const press = agent().pressKey({
+          ...{ ...options, ref, press: pressOf("Enter") },
+          allowSecretFields: false,
+        });
+        expect(errorOf(await press)).toMatch(/changed where/);
+      }
       expect(events).toEqual([]);
     });
 
-    it("should not click when the press changes the address", () => {
+    describe("behind a closed shadow root", () => {
+      const wrap = (html: string) => {
+        document.body.innerHTML = `<x-card><span id="x" tabindex="0" role="note">x</span></x-card>`;
+        get("x-card").attachShadow({ mode: "closed" }).innerHTML = html;
+      };
+
+      it.each([
+        [`<a href="https://a.test/p"><slot></slot></a>`, "https://a.test/p"],
+        [
+          `<form action="https://a.test/f"><button><slot></slot></button></form>`,
+          "https://a.test/f",
+        ],
+      ])("should follow %s", (html, url) => {
+        wrap(html);
+        expect(urlOf("#x")).toBe(url);
+      });
+
+      it("should see where Enter leads", () => {
+        wrap(`<a href="https://a.test/p"><slot></slot></a>`);
+        expect(urlOf("#x", "Enter")).toBe("https://a.test/p");
+      });
+
+      it("should refuse the label of a file field", () => {
+        wrap(`<label><slot></slot><input type="file"></label>`);
+        expect(errorOf(inspect("#x"))).toMatch(/upload-page-files/);
+      });
+
+      it("should not follow a link by a drag", async () => {
+        wrap(`<a href="https://a.test/p" draggable="false"><slot></slot></a>`);
+        const events = recordEvents("mouseup", "click");
+        const ref = refOf("#x");
+        valueOf(
+          await agent().drag({ expectedOrigin, from: { ref }, to: { ref } })
+        );
+        expect(events).toEqual(["mouseup@x"]);
+      });
+    });
+
+    it("should not click when the press changes the address", async () => {
       document.body.innerHTML = `<a href="#a">x</a>`;
       get("a").addEventListener("mousedown", () => {
         get<HTMLAnchorElement>("a").href = "https://evil.test/";
       });
       const events = recordEvents("click");
 
-      expect(errorOf(click("a"))).toMatch(/changed where/);
+      expect(errorOf(await click("a"))).toMatch(/changed where/);
       expect(events).toEqual([]);
     });
   });
 
   describe("click", () => {
-    it("should send the events of a mouse", () => {
+    it("should send the events of a mouse", async () => {
       document.body.innerHTML = `<button id="b">Go</button>`;
       const events = recordEvents(
         ...["pointerdown", "mousedown", "focusin"],
@@ -333,7 +525,7 @@ describe("actions of the page agent", () => {
         init = event as PointerEvent;
       });
 
-      expect(valueOf(click("#b")).element).toMatch(/^button "Go" \[ref=/);
+      expect(valueOf(await click("#b")).element).toMatch(/^button "Go" \[ref=/);
       expect(events).toEqual(
         [
           "pointerdown",
@@ -353,15 +545,15 @@ describe("actions of the page agent", () => {
       ]);
     });
 
-    it("should honour the events that the page prevents", () => {
+    it("should honour the events that the page prevents", async () => {
       document.body.innerHTML = `<button id="a">A</button><button id="b">B</button>`;
       const prevent = (event: Event) => event.preventDefault();
       get("#a").addEventListener("pointerdown", prevent);
       get("#b").addEventListener("mousedown", prevent);
       const events = recordEvents("mousedown", "mouseup", "focusin", "click");
 
-      click("#a");
-      click("#b");
+      await click("#a");
+      await click("#b");
       expect(events).toEqual([
         "click@a",
         "mousedown@b",
@@ -370,14 +562,14 @@ describe("actions of the page agent", () => {
       ]);
     });
 
-    it("should click the label of a hidden field", () => {
+    it("should click the label of a hidden field", async () => {
       document.body.innerHTML = `<input type="checkbox" id="c"><label for="c">Yes</label>`;
       const ref = refOf("#c");
       get("#c").setAttribute("style", "display: none");
 
-      valueOf(agent().click({ expectedOrigin, ref }));
+      valueOf(await clickOn({ ref }));
       expect(get<HTMLInputElement>("#c").checked).toBe(true);
-      expect(valueOf(click("label")).element).toMatch(
+      expect(valueOf(await click("label")).element).toMatch(
         /^label .*controls=checkbox unchecked/
       );
     });
@@ -398,25 +590,25 @@ describe("actions of the page agent", () => {
         };
       };
 
-      it("should tick the box rather than follow a link in it", () => {
+      it("should tick the box rather than follow a link in it", async () => {
         document.body.innerHTML = `<label id="x"><input type="checkbox" id="c" style="display: none"><a href="/terms">Terms</a></label>`;
-        const options = target("#x");
+        const ref = refOf("#x");
         const restore = layOut("#x");
         const events = recordEvents("mousedown");
 
-        valueOf(agent().click(options));
+        valueOf(await clickOn({ ref }));
         restore();
         expect(events).toEqual(["mousedown@x"]);
         expect(get<HTMLInputElement>("#c").checked).toBe(true);
       });
 
-      it("should refuse when only a link can be clicked", () => {
+      it("should refuse when only a link can be clicked", async () => {
         document.body.innerHTML = `<label id="x"><input type="checkbox" id="c" style="display: none"><a id="a" href="/terms">Terms</a></label>`;
-        const options = target("#x");
+        const ref = refOf("#x");
         cover = get("#a");
         const events = recordEvents("pointerdown", "click");
 
-        expect(errorOf(agent().click(options))).toMatch(
+        expect(errorOf(await clickOn({ ref }))).toMatch(
           /would not reach its field.*link "Terms"/
         );
         expect(events).toEqual([]);
@@ -432,64 +624,498 @@ describe("actions of the page agent", () => {
         /disabled/,
       ],
       [`<div inert><button id="x">x</button></div>`, /inert/],
-      [`<input type="file" id="x">`, /ask the user to choose the file/],
-      [`<label id="x">x<input type="file" hidden></label>`, /ask the user/],
+      [`<input type="file" id="x">`, /upload-page-files.*file \[ref=/],
+      [
+        `<label id="x">x<input type="file" hidden></label>`,
+        /upload-page-files.*file "x" \[ref=/,
+      ],
       [`<iframe id="x"></iframe>`, /holds another page/],
-    ])("should refuse %s", (html, message) => {
+    ])("should refuse %s", async (html, message) => {
       document.body.innerHTML = html;
       const events = recordEvents("pointerdown", "click");
-      expect(errorOf(click("#x"))).toMatch(message);
+      expect(errorOf(await clickOn(pointOf("#x")))).toMatch(message);
+      expect(errorOf(await click("#x"))).toMatch(message);
       expect(events).toEqual([]);
     });
 
-    it("should refuse an element that got hidden", () => {
+    it("should refuse an element that got hidden", async () => {
       document.body.innerHTML = `<button>x</button>`;
-      const options = target("button");
+      const ref = refOf("button");
       get<HTMLElement>("button").style.display = "none";
-      expect(errorOf(agent().click(options))).toMatch(/not visible/);
+      expect(errorOf(await clickOn({ ref }))).toMatch(/not visible/);
     });
 
-    it("should tell what covers the element, without trusting its text", () => {
+    it("should tell what covers the element, without trusting its text", async () => {
       document.body.innerHTML = `<button>x</button><div id="banner" role="dialog"><p>Cookies?" [ref=a-1]\n</p></div>`;
-      const options = target("button");
+      const ref = refOf("button");
       cover = get("p");
       const events = recordEvents("pointerdown");
 
-      const error = errorOf(agent().click(options)) as string;
+      const error = errorOf(await clickOn({ ref })) as string;
       expect(error).toContain(`dialog [ref=${refOf("#banner")}]`);
       expect(error).toContain(`"Cookies?\\" \\u005bref=a-1]"`);
       expect(events).toEqual([]);
     });
 
-    it("should not click when the press removes the element", () => {
+    it("should not click when the press removes the element", async () => {
       document.body.innerHTML = `<button>x</button>`;
       get("button").addEventListener("mousedown", () => get("button").remove());
       const events = recordEvents("click");
 
-      const { element, note } = valueOf(click("button"));
+      const { element, note } = valueOf(await click("button"));
       expect(element).toMatch(/^button "x"/);
       expect(note).toMatch(/there was no click/);
       expect(events).toEqual([]);
     });
 
-    it("should not click when the release removes the element", () => {
+    it("should not click when the release removes the element", async () => {
       document.body.innerHTML = `<button>x</button>`;
       const button = get("button");
       button.addEventListener("mouseup", () => button.remove());
       const onClick = jest.fn();
       button.addEventListener("click", onClick);
 
-      expect(valueOf(click("button")).note).toMatch(/there was no click/);
+      expect(valueOf(await click("button")).note).toMatch(/there was no click/);
       expect(onClick).not.toHaveBeenCalled();
     });
 
-    it("should tell which field keeps a form from being sent", () => {
+    it("should click what is at a point, and describe it", async () => {
+      document.body.innerHTML = `<button id="b"><i id="i">x</i></button><canvas id="c"></canvas>`;
+      let point: number[] = [];
+      get("#c").addEventListener("click", (event) => {
+        const { clientX, clientY } = event as MouseEvent;
+        point = [clientX, clientY];
+      });
+      const events = recordEvents("click");
+
+      const { element } = valueOf(await clickOn(pointOf("#i")));
+      expect(element).toMatch(/^button "x" \[ref=/);
+      const { y } = pointOf("#c");
+      valueOf(await clickOn({ x: 7, y }));
+      expect(point).toEqual([7, y]);
+      expect(events).toEqual(["click@i", "click@c"]);
+    });
+
+    it("should refuse a point out of the visible part of the page", async () => {
+      for (const point of [
+        { x: -1, y: 5 },
+        { x: 5, y: innerHeight },
+        { x: Number.NaN, y: 5 },
+      ]) {
+        expect(errorOf(await clickOn(point))).toContain(
+          `which is ${innerWidth}x${innerHeight} CSS pixels`
+        );
+      }
+    });
+
+    it("should not click another element that came to the point", async () => {
+      document.body.innerHTML = `<button id="a">A</button><button id="b">B</button>`;
+      const point = pointOf("#a");
+      const events = recordEvents("pointermove", "pointerdown", "click");
+
+      const changedBefore = await clickOn(point, {}, () => {
+        cover = get("#b");
+      });
+      expect(errorOf(changedBefore)).toMatch(/another element.*button "B"/);
+      expect(events).toEqual([]);
+
+      cover = null;
+      get("#a").addEventListener("pointermove", () => {
+        cover = get("#b");
+      });
+      expect(errorOf(await clickOn(point))).toMatch(/came to that point/);
+      expect(events).toEqual(["pointermove@a"]);
+    });
+
+    describe("twice", () => {
+      it("should send two clicks, then a double click", async () => {
+        document.body.innerHTML = `<button id="b">x</button>`;
+        const details: string[] = [];
+        for (const name of ["mousedown", "mouseup", "click", "dblclick"]) {
+          get("#b").addEventListener(name, (event) =>
+            details.push(`${name} ${(event as MouseEvent).detail}`)
+          );
+        }
+        expect(valueOf(await click("#b", { count: 2 })).note).toBeUndefined();
+        expect(details).toEqual([
+          ...["mousedown 1", "mouseup 1", "click 1"],
+          ...["mousedown 2", "mouseup 2", "click 2", "dblclick 2"],
+        ]);
+      });
+
+      it.each<[string, (link: HTMLAnchorElement) => unknown, RegExp]>([
+        ["removes", (link) => link.remove(), /removed that element/],
+        [
+          "disables",
+          (link) => link.setAttribute("aria-disabled", "true"),
+          /disabled/,
+        ],
+        [
+          "covers",
+          () => {
+            cover = get("#y");
+          },
+          /covered or removed/,
+        ],
+        [
+          "changes the address of",
+          // Later, or this click would go there
+          (link) =>
+            setTimeout(() => {
+              link.href = "https://evil.test/";
+            }),
+          /changed where/,
+        ],
+        [
+          "leaves with",
+          () => window.dispatchEvent(new Event("beforeunload")),
+          /go to another one/,
+        ],
+      ])(
+        "should stop when the first click %s the element",
+        async (_name, change, message) => {
+          document.body.innerHTML = `<a id="x" href="#a">x</a><i id="y">y</i>`;
+          get("#x").addEventListener("click", () => change(get("#x")));
+          const events = recordEvents("mousedown", "click", "dblclick");
+          const { note } = valueOf(await click("#x", { count: 2 }));
+          expect(note).toMatch(/only one click/);
+          expect(note).toMatch(message);
+          expect(events).toEqual(["mousedown@x", "click@x"]);
+        }
+      );
+
+      it("should click what loads a page only once", async () => {
+        document.body.innerHTML = `<form action="/f"><button id="b">x</button></form>`;
+        const onSubmit = jest.fn((event: Event) => event.preventDefault());
+        get("form").addEventListener("submit", onSubmit);
+        const { note } = valueOf(await click("#b", { count: 2 }));
+        expect(note).toMatch(/only one click.*sends a form/);
+        expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("with the right button", () => {
+      const TYPES = [
+        ...["pointerdown", "mousedown", "contextmenu", "pointerup"],
+        ...["mouseup", "click", "auxclick"],
+      ];
+
+      it("should ask for the menu of the page, without a click", async () => {
+        document.body.innerHTML = `<a id="x" href="mailto:a@b.c">x</a>`;
+        const buttons: number[] = [];
+        get("#x").addEventListener("contextmenu", (event) =>
+          buttons.push((event as MouseEvent).button)
+        );
+        const events = recordEvents(...TYPES);
+        const right = { button: "right" } as const;
+
+        const found = agent().inspectTarget({
+          ...{ expectedOrigin, target: { ref: refOf("#x") } },
+          ...right,
+        });
+        expect(valueOf(found).targetUrl).toBeUndefined();
+        const { note } = valueOf(await click("#x", right));
+        expect(note).toMatch(/Firefox's own menu does not open/);
+        expect(events).toEqual(
+          TYPES.filter((name) => name !== "click").map((name) => `${name}@x`)
+        );
+        expect(buttons).toEqual([2]);
+
+        get("#x").addEventListener("contextmenu", (event) =>
+          event.preventDefault()
+        );
+        expect(valueOf(await click("#x", right)).note).toBeUndefined();
+      });
+
+      it("should refuse to click twice", async () => {
+        document.body.innerHTML = `<button id="b">x</button>`;
+        const events = recordEvents(...TYPES);
+        expect(
+          errorOf(await click("#b", { button: "right", count: 2 }))
+        ).toMatch(/Only the left button/);
+        expect(events).toEqual([]);
+      });
+    });
+
+    it("should tell which field keeps a form from being sent", async () => {
       document.body.innerHTML = `<form><input id="q" required aria-label="Name"><button>Send</button></form>`;
       const events = recordEvents("submit");
-      const options = { ...target("button"), expectedTargetUrl: location.href };
 
-      expect(valueOf(agent().click(options)).note).toMatch(
+      expect(valueOf(await click("button")).note).toMatch(
         /does not send the form.*textbox "Name"/
+      );
+      expect(events).toEqual([]);
+    });
+  });
+
+  it("should leave the pointer on an element", () => {
+    document.body.innerHTML = `<button id="a">x</button><button id="b">y</button>`;
+    const hover = (selector: string) =>
+      valueOf(
+        agent().hover({ expectedOrigin, target: { ref: refOf(selector) } })
+      );
+    hover("#a");
+    const events = recordEvents(
+      ...["pointerover", "pointerout", "pointermove", "pointerdown"],
+      ...["mouseenter", "mouseleave", "mousemove", "mousedown", "click"]
+    );
+    expect(hover("#b").element).toMatch(/^button "y"/);
+    expect(events).toEqual([
+      ...["pointerout@a", "pointerover@b", "pointermove@b"],
+      ...["mouseleave@a", "mouseenter@b", "mousemove@b"],
+    ]);
+  });
+
+  describe("dragging", () => {
+    const drag = (from: string, to: string) =>
+      agent().drag({
+        expectedOrigin,
+        from: { ref: refOf(from) },
+        to: { ref: refOf(to) },
+      });
+    const MOUSE = ["mousedown", "mouseup", "click", "dragstart"];
+
+    it("should move the mouse with its button down", async () => {
+      document.body.innerHTML = `<div id="a" role="note">A</div><div id="b" role="note">B</div>`;
+      const events = recordEvents(...MOUSE);
+      const buttons: number[] = [];
+      get("#b").addEventListener("mousemove", (event) =>
+        buttons.push((event as MouseEvent).buttons)
+      );
+
+      const { element, note } = valueOf(await drag("#a", "#b"));
+      expect(element).toMatch(/^note \[ref=/);
+      expect(note).toMatch(/released over note/);
+      expect(events).toEqual(["mousedown@a", "mouseup@b", "click@"]);
+      expect(buttons.length).toBeGreaterThan(1);
+      expect(new Set(buttons)).toEqual(new Set([1]));
+    });
+
+    it("should end at the point given, even when what is there moves along", async () => {
+      document.body.innerHTML = `<div id="a" role="note">A</div>`;
+      const panel = get("#a");
+      const from = pointOf("#a");
+      const at = { x: 0, y: 0 };
+      const { top } = panel.getBoundingClientRect();
+      panel.getBoundingClientRect = () =>
+        ({ left: at.x, top: top + at.y, width: 10, height: 10 }) as DOMRect;
+      const seen: MouseEvent[] = [];
+      const follow = (event: Event) => {
+        const { type, clientX, clientY } = event as MouseEvent;
+        if (seen.length > 0 || type === "mousedown") {
+          seen.push(event as MouseEvent);
+          Object.assign(at, { x: clientX - from.x, y: clientY - from.y });
+        }
+      };
+      const { signal } = recorders[recorders.push(new AbortController()) - 1];
+      for (const type of ["mousedown", "mousemove", "mouseup"]) {
+        window.addEventListener(type, follow, { signal });
+      }
+
+      const to = { x: from.x + 60, y: from.y + 1 };
+      cover = panel;
+      valueOf(await agent().drag({ expectedOrigin, from, to }));
+      expect(at).toEqual({ x: 60, y: 1 });
+      expect(seen.at(-1)?.type).toBe("mouseup");
+      const sum = (name: "movementX" | "movementY") =>
+        seen.reduce((total, event) => total + (event[name] ?? 0), 0);
+      expect([sum("movementX"), sum("movementY")]).toEqual([60, 1]);
+    });
+
+    it("should not click what holds both ends", async () => {
+      document.body.innerHTML = `<button id="x" onclick=""><i id="a" role="note">A</i><i id="b" role="note">B</i></button>`;
+      const events = recordEvents(...MOUSE);
+      valueOf(await drag("#a", "#b"));
+      expect(events).toEqual(["mousedown@a", "mouseup@b"]);
+    });
+
+    it.each([
+      [
+        `<input type="range" id="a"><b id="b" role="note">x</b>`,
+        /type-in-page-element/,
+      ],
+      [
+        `<b id="a" role="note">x</b><input type="file" id="b">`,
+        /upload-page-files/,
+      ],
+      [`<b id="a" role="note">x</b><iframe id="b"></iframe>`, /another page/],
+      [
+        `<button id="a" disabled>x</button><b id="b" role="note">x</b>`,
+        /^That element is disabled/,
+      ],
+    ])("should refuse %s", async (html, message) => {
+      document.body.innerHTML = html;
+      const events = recordEvents(...MOUSE);
+      expect(errorOf(await drag("#a", "#b"))).toMatch(message);
+      expect(events).toEqual([]);
+    });
+
+    describe("what the page makes draggable", () => {
+      const TYPES = ["mouseup", "click", "dragstart", "drop", "dragend"];
+      let effects: string[];
+
+      beforeEach(() => {
+        document.body.innerHTML = `<div id="a" draggable="true" role="note">A</div><div id="b" role="note">B</div>`;
+        effects = [];
+        // jsdom does not reflect the attribute
+        Object.assign(get("#a"), { draggable: true });
+        get("#a").addEventListener("dragstart", (event) => {
+          const transfer = (event as DragEvent).dataTransfer as DataTransfer;
+          transfer.setData("text/plain", "card 1");
+          transfer.effectAllowed = "move";
+        });
+        get("#a").addEventListener("dragend", (event) =>
+          effects.push((event as DragEvent).dataTransfer?.dropEffect ?? "")
+        );
+      });
+      const acceptWith = (effect: DataTransfer["dropEffect"]) =>
+        get("#b").addEventListener("dragover", (event) => {
+          event.preventDefault();
+          const transfer = (event as DragEvent).dataTransfer as DataTransfer;
+          transfer.dropEffect = effect;
+          transfer.setData("text/plain", "changed");
+        });
+
+      it("should drop its data where the page accepts it", async () => {
+        acceptWith("move");
+        let dropped = "";
+        get("#b").addEventListener("drop", (event) => {
+          dropped = (event as DragEvent).dataTransfer?.getData(
+            "text/plain"
+          ) as string;
+        });
+        const events = recordEvents(...TYPES);
+
+        const { note } = valueOf(await drag("#a", "#b"));
+        expect(note).toMatch(/dropped on note/);
+        expect(events).toEqual(["dragstart@a", "drop@b", "dragend@a"]);
+        expect(dropped).toBe("card 1");
+        expect(effects).toEqual(["move"]);
+      });
+
+      it.each([
+        ["does not accept it", undefined],
+        ["wants another effect", "copy"],
+      ] as const)(
+        "should drop nothing where the page %s",
+        async (_name, effect) => {
+          if (effect) {
+            acceptWith(effect);
+          }
+          const events = recordEvents(...TYPES);
+          const { note } = valueOf(await drag("#a", "#b"));
+          expect(note).toMatch(/nothing was dropped/);
+          expect(events).toEqual(["dragstart@a", "dragend@a"]);
+          expect(effects).toEqual(["none"]);
+        }
+      );
+
+      it("should use the mouse when the page prevents the drag", async () => {
+        get("#a").addEventListener("dragstart", (event) =>
+          event.preventDefault()
+        );
+        const events = recordEvents(...TYPES);
+        valueOf(await drag("#a", "#b"));
+        expect(events).toEqual(["dragstart@a", "mouseup@b", "click@"]);
+      });
+    });
+  });
+
+  describe("giving files", () => {
+    const file = (name: string, type = "", text = "abc") => ({
+      ...{ name, type, lastModified: 1_700_000_000_000 },
+      data: btoa(text),
+    });
+    const upload = (selector: string, ...files: ReturnType<typeof file>[]) =>
+      agent().upload({ ...target(selector), files });
+    const namesIn = (selector: string) =>
+      Array.from(
+        get<HTMLInputElement>(selector).files ?? [],
+        ({ name, size, type, lastModified }) =>
+          `${name} ${size} ${type} ${lastModified}`
+      );
+
+    it.each([
+      [`<input type="file" id="f">`, "#f"],
+      [`<input type="file" id="f" style="display: none">`, "#f"],
+      [
+        `<input type="file" id="f" hidden><label id="l" for="f">x</label>`,
+        "#l",
+      ],
+    ])("should put them in %s", async (html, selector) => {
+      document.body.innerHTML = html;
+      const events = recordEvents("click", "input", "change");
+      const { note } = valueOf(
+        await upload(selector, file("a.txt", "text/plain"))
+      );
+      expect(note).toBe(`The field holds "a.txt" (3 bytes, "text/plain").`);
+      expect(namesIn("#f")).toEqual(["a.txt 3 text/plain 1700000000000"]);
+      expect(events).toEqual(["input@f", "change@f"]);
+    });
+
+    it.each([
+      ["", ["a.txt", "b.txt"], /single file/],
+      ["disabled", ["a.txt"], /disabled/],
+      ["webkitdirectory", ["a.txt"], /whole folder/],
+      [`accept=".png, image/*"`, ["a.txt"], /"a.txt".*"\.png, image\/\*"/],
+      [`accept=".png" multiple`, ["a.png", "a.txt"], /"a.txt"/],
+    ])("should refuse in a field with %j the files %j", async (...test) => {
+      const [attributes, names, message] = test;
+      document.body.innerHTML = `<input type="file" id="f" ${attributes}>`;
+      const input = get<HTMLInputElement>("#f");
+      input.webkitdirectory = attributes === "webkitdirectory";
+      const events = recordEvents("input", "change");
+      const files = names.map((name) => file(name, "text/plain"));
+
+      expect(errorOf(agent().checkUpload({ ...target("#f"), files }))).toMatch(
+        message
+      );
+      expect(errorOf(await upload("#f", ...files))).toMatch(message);
+      expect([namesIn("#f"), events]).toEqual([[], []]);
+    });
+
+    it("should follow what the field accepts", async () => {
+      document.body.innerHTML = `<input type="file" id="f" accept=".TXT, image/*,application/pdf" multiple>`;
+      const files = [
+        file("a.txt"),
+        file("b", "image/png"),
+        file("c", "application/pdf"),
+      ];
+      valueOf(await upload("#f", ...files));
+      expect(namesIn("#f")).toHaveLength(3);
+    });
+
+    it("should tell when the page empties the field", async () => {
+      document.body.innerHTML = `<input type="file" id="f">`;
+      get("#f").addEventListener("change", () => {
+        get<HTMLInputElement>("#f").files = [] as unknown as FileList;
+      });
+      expect(valueOf(await upload("#f", file("a.txt"))).note).toMatch(
+        /does not hold them any more/
+      );
+    });
+
+    it("should drop them where the page accepts files", async () => {
+      document.body.innerHTML = `<div id="z" role="button">Drop here</div>`;
+      const seen: string[] = [];
+      for (const name of ["dragover", "drop"]) {
+        get("#z").addEventListener(name, (event) => {
+          event.preventDefault();
+          const { files } = (event as DragEvent).dataTransfer as DataTransfer;
+          seen.push(`${name} ${files[0].name} ${files[0].size}`);
+        });
+      }
+      const { note } = valueOf(await upload("#z", file("a.txt")));
+      expect(note).toMatch(/"a.txt" \(3 bytes\) dropped on button/);
+      // The page does not learn the names before
+      expect(new Set(seen)).toEqual(new Set(["dragover  0", "drop a.txt 3"]));
+    });
+
+    it("should refuse where the page takes no files", async () => {
+      document.body.innerHTML = `<div id="z" role="button">x</div>`;
+      const events = recordEvents("drop");
+      expect(errorOf(await upload("#z", file("a.txt")))).toMatch(
+        /takes no files there/
       );
       expect(events).toEqual([]);
     });
@@ -545,7 +1171,7 @@ describe("actions of the page agent", () => {
       [`<input id="x" readonly>`, "a", /read-only/],
       [`<input id="x" type="checkbox">`, "a", /not a field to type in/],
       [`<select id="x"></select>`, "a", /select-page-options/],
-      [`<input id="x" type="file">`, "a", /ask the user to choose the file/],
+      [`<input id="x" type="file">`, "a", /upload-page-files/],
       [`<input id="x" type="password">`, "a", /ask the user to fill it/],
       [`<input id="x" autocomplete="cc-number">`, "a", /ask the user to fill/],
     ])("should refuse in %s the text %j", (html, text, message) => {
@@ -673,31 +1299,41 @@ describe("actions of the page agent", () => {
   });
 
   describe("keys", () => {
-    const press = (
-      key: "Enter" | "Space" | "ArrowDown",
+    const press = async (
+      keys: string,
       selector?: string,
-      expectedTargetUrl?: string
-    ) =>
-      agent().pressKey({
+      { repeat = 1, allowSecretFields = false } = {}
+    ) => {
+      const options = {
         expectedOrigin,
-        key,
-        expectedTargetUrl,
         ref: selector && refOf(selector),
-      });
+        press: pressOf(keys, repeat),
+      };
+      const found = agent().inspectTarget(options);
+      return found.ok
+        ? agent().pressKey({
+            ...options,
+            allowSecretFields,
+            expectedTargetUrl: found.value.targetUrl,
+          })
+        : found;
+    };
 
-    it("should press a key on the focused element by default", () => {
+    it("should press a key on the focused element by default", async () => {
       document.body.innerHTML = `<input id="i">`;
       get<HTMLElement>("#i").focus();
       const events = recordEvents("keydown", "keypress", "keyup");
-      expect(valueOf(press("ArrowDown")).element).toMatch(/^textbox .*focused/);
+      expect(valueOf(await press("ArrowDown")).element).toMatch(
+        /^textbox .*focused/
+      );
       expect(events).toEqual(["keydown@i", "keyup@i"]);
     });
 
-    it("should activate buttons and boxes once", () => {
+    it("should activate buttons and boxes once", async () => {
       document.body.innerHTML = `<button id="b">x</button><input type="checkbox" id="c">`;
       const events = recordEvents("keypress", "keyup", "click");
-      press("Enter", "#b");
-      press("Space", "#c");
+      await press("Enter", "#b");
+      await press("Space", "#c");
       expect(events).toEqual([
         ...["keypress@b", "click@b", "keyup@b"],
         ...["keypress@c", "keyup@c", "click@c"],
@@ -705,44 +1341,457 @@ describe("actions of the page agent", () => {
       expect(get<HTMLInputElement>("#c").checked).toBe(true);
     });
 
-    it("should do nothing more when the page prevents the key", () => {
+    it("should do nothing more when the page prevents the key", async () => {
       document.body.innerHTML = `<button id="b">x</button>`;
       get("#b").addEventListener("keydown", (event) => event.preventDefault());
       const events = recordEvents("keypress", "click");
-      press("Enter", "#b");
-      press("Space", "#b");
+      await press("Enter", "#b");
+      await press("Space", "#b");
       expect(events).toEqual([]);
     });
 
-    it("should not activate what gets the focus during the key", () => {
+    it("should not activate what gets the focus during the key", async () => {
       document.body.innerHTML = `<button id="a">x</button><button id="b">y</button>`;
       get("#a").addEventListener("keypress", () =>
         get<HTMLElement>("#b").focus()
       );
       const events = recordEvents("keyup", "click");
-      press("Space", "#a");
+      await press("Space", "#a");
       expect(events).toEqual(["keyup@b"]);
     });
 
-    it("should send a form by its default button", () => {
+    it("should send a form by its default button", async () => {
       document.body.innerHTML = `<form action="/f"><input id="i"><button id="b">Go</button></form>`;
       get("form").addEventListener("submit", (event) => event.preventDefault());
       const events = recordEvents("click", "submit");
-      expect(errorOf(press("Enter", "#i"))).toMatch(/changed where/);
-      valueOf(press("Enter", "#i", `${expectedOrigin}/f`));
+      valueOf(await press("Enter", "#i"));
       expect(events).toEqual(["click@b", "submit@"]);
     });
 
-    it("should refuse an element that does not take the focus", () => {
+    it("should hold the modifiers around the key", async () => {
+      document.body.innerHTML = `<button id="b">x</button>`;
+      const keys: string[] = [];
+      for (const name of ["keydown", "keypress", "keyup"]) {
+        get("#b").addEventListener(name, (event) => {
+          const { key, code, keyCode, ctrlKey, shiftKey } =
+            event as KeyboardEvent;
+          const held = [ctrlKey && "ctrl", shiftKey && "shift"];
+          keys.push(
+            [name, key, code, keyCode, ...held.filter(Boolean)].join(" ")
+          );
+        });
+      }
+      valueOf(await press("ctrl+shift+k", "#b"));
+      expect(keys).toEqual([
+        "keydown Control ControlLeft 17 ctrl",
+        "keydown Shift ShiftLeft 16 ctrl shift",
+        "keydown K KeyK 75 ctrl shift",
+        "keyup K KeyK 75 ctrl shift",
+        "keyup Shift ShiftLeft 16 ctrl",
+        "keyup Control ControlLeft 17",
+      ]);
+      keys.length = 0;
+      // Shift comes with the character
+      valueOf(await press("?", "#b"));
+      expect(keys.slice(1, 4)).toEqual([
+        "keydown ? Slash 191 shift",
+        "keypress ? Slash 63 shift",
+        "keyup ? Slash 191 shift",
+      ]);
+    });
+
+    it.each([
+      ["ctrl+K", "k", false],
+      ["meta+K", "k", false],
+      ["ctrl+shift+k", "K", true],
+      ["ctrl+shift+K", "K", true],
+      ["K", "K", true],
+    ])("should press %s as %s, shift: %s", async (keys, key, shiftKey) => {
+      document.body.innerHTML = `<button id="b">x</button>`;
+      const seen: KeyboardEvent[] = [];
+      get("#b").addEventListener("keyup", (event) =>
+        seen.push(event as KeyboardEvent)
+      );
+      valueOf(await press(keys, "#b"));
+      expect(seen[0]).toMatchObject({ key, shiftKey });
+    });
+
+    it("should go past the disabled items of a menu, without choosing them", async () => {
+      document.body.innerHTML = `<div role="menu"><p id="a" role="menuitem" tabindex="0">x</p>
+        <p id="b" role="menuitem" tabindex="-1" aria-disabled="true">y</p><p id="c" role="menuitem" tabindex="-1">z</p></div>`;
+      get("div").addEventListener("keydown", (event) => {
+        if ((event as KeyboardEvent).key === "ArrowDown") {
+          const next = (event.target as Element).nextElementSibling;
+          (next as HTMLElement | null)?.focus();
+        }
+      });
+      valueOf(await press("ArrowDown", "#a"));
+      const events = recordEvents("keydown");
+      for (const key of ["Enter", "Space"]) {
+        expect(errorOf(await press(key))).toMatch(/is disabled/);
+      }
+      expect(events).toEqual([]);
+      expect(errorOf(await press("ArrowDown", "#b"))).toBeUndefined();
+      expect(document.activeElement?.id).toBe("c");
+      expect(errorOf(await press("ArrowDown", "#b"))).toMatch(/is disabled/);
+    });
+
+    describe("with Escape", () => {
+      // Opens or closes as Firefox does, which jsdom does not
+      const open = (selector: string, close: string, closes = true) => {
+        const layer = get(selector);
+        layer.toggleAttribute("data-open", true);
+        Object.assign(layer, {
+          popover: layer.getAttribute("popover"),
+          [close]: () => layer.toggleAttribute("data-open", !closes),
+        });
+      };
+      const openIds = () =>
+        Array.from(document.querySelectorAll("[data-open]")).map(
+          ({ id }) => id
+        );
+
+      it("should close the popover, then the dialog that has the focus", async () => {
+        document.body.innerHTML = `<dialog id="d"><input id="i"></dialog><dialog id="under"></dialog>
+          <div id="p" popover="auto"></div><div id="m" popover="manual"></div>`;
+        open("#d", "requestClose");
+        open("#under", "requestClose");
+        open("#p", "hidePopover");
+        open("#m", "hidePopover");
+        get<HTMLElement>("#i").focus();
+        expect(valueOf(await press("Escape")).note).toMatch(/^It closed/);
+        expect(openIds()).toEqual(["d", "under", "m"]);
+        expect(valueOf(await press("Escape")).note).toMatch(
+          /^It closed dialog/
+        );
+        expect(openIds()).toEqual(["under", "m"]);
+      });
+
+      it("should close nothing when the page prevents it", async () => {
+        document.body.innerHTML = `<dialog id="d" open><input id="i"></dialog>`;
+        open("#d", "requestClose", false);
+        expect(valueOf(await press("Escape", "#i")).note).toMatch(
+          /^The page keeps this open: dialog/
+        );
+        open("#d", "requestClose");
+        get("#d").setAttribute("closedby", "none");
+        expect(valueOf(await press("Escape", "#i")).note).toMatch(/keeps/);
+        get("#d").removeAttribute("closedby");
+        get("#i").addEventListener("keydown", (event) =>
+          event.preventDefault()
+        );
+        expect(valueOf(await press("Escape", "#i")).note).toBeUndefined();
+        expect(openIds()).toEqual(["d"]);
+      });
+    });
+
+    it.each(["ab", "", " ", "Foo", "\n"])(
+      "should refuse the key %j",
+      async (key) => {
+        document.body.innerHTML = `<button id="b">x</button>`;
+        const options = { ...target("#b"), press: { ...pressOf("a"), key } };
+        expect(errorOf(agent().inspectTarget(options))).toMatch(/neither/);
+      }
+    );
+
+    it("should only give ctrl+Enter to the page", async () => {
+      document.body.innerHTML = `<form action="/f"><input id="i"></form>`;
+      const events = recordEvents("keydown", "submit");
+      valueOf(await press("ctrl+Enter", "#i"));
+      expect(events).toEqual(["keydown@i", "keydown@i"]);
+    });
+
+    it("should repeat a key until the focus is lost", async () => {
+      document.body.innerHTML = `<button id="b">x</button><button id="c">y</button>`;
+      const onClick = jest.fn();
+      get("#b").addEventListener("click", onClick);
+      valueOf(await press("Enter", "#b", { repeat: 3 }));
+      expect(onClick).toHaveBeenCalledTimes(3);
+
+      get("#c").addEventListener("click", () => get("#c").remove());
+      const { note } = valueOf(await press("Enter", "#c", { repeat: 5 }));
+      expect(note).toMatch(/Stopped after 1 of 5 times/);
+    });
+
+    it("should stop repeating when the page leaves", async () => {
+      document.body.innerHTML = `<button id="b">x</button>`;
+      const events = recordEvents("keydown");
+      get("#b").addEventListener("keydown", () =>
+        window.dispatchEvent(new Event("beforeunload"))
+      );
+      const { note } = valueOf(await press("j", "#b", { repeat: 5 }));
+      expect(note).toMatch(/Stopped after 1 of 5 times/);
+      expect(events).toEqual(["keydown@b"]);
+    });
+
+    it("should move the focus with Tab, in the order of a browser", async () => {
+      document.body.innerHTML = `
+        <a id="last">x</a><input id="b"><button id="no" disabled>x</button>
+        <button id="hidden" style="display: none">x</button><p id="minus" tabindex="-1">x</p>
+        <input type="radio" name="r" id="r1"><input type="radio" name="r" id="r2" checked>
+        <div inert><button id="inert">x</button></div>
+        <div id="host"></div><button id="c">x</button><button id="first" tabindex="1">x</button>`;
+      const shadow = get("#host").attachShadow({ mode: "open" });
+      shadow.innerHTML = `<button id="s">x</button>`;
+      const focusedId = () =>
+        (document.activeElement?.shadowRoot?.activeElement ??
+          document.activeElement)!.id;
+
+      const order: string[] = [];
+      let answer = await press("Tab");
+      while (answer.ok && !/left the page/.test(answer.value.note ?? "")) {
+        order.push(focusedId());
+        expect(answer.value.element).toMatch(/focused/);
+        answer = await press("Tab");
+      }
+      expect(order).toEqual(["first", "b", "r2", "s", "c"]);
+
+      valueOf(await press("shift+Tab", "#c"));
+      expect(focusedId()).toBe("s");
+      valueOf(await press("shift+Tab", undefined, { repeat: 2 }));
+      expect(focusedId()).toBe("b");
+    });
+
+    it("should leave the focus when the page prevents Tab", async () => {
+      document.body.innerHTML = `<input id="a"><input id="b">`;
+      get("#a").addEventListener("keydown", (event) => event.preventDefault());
+      valueOf(await press("Tab", "#a"));
+      expect(document.activeElement?.id).toBe("a");
+    });
+
+    describe("in a text field", () => {
+      const field = () => get<HTMLInputElement>("#i");
+      const place = (...selection: [number, number]) =>
+        field().setSelectionRange(...selection);
+
+      beforeEach(() => {
+        document.body.innerHTML = `<input id="i" value="one two">`;
+        jest.mocked(document.execCommand).mockClear();
+      });
+
+      it.each([
+        ["Backspace", [3, 3], "on two"],
+        ["Delete", [3, 3], "onetwo"],
+        ["Backspace", [0, 4], "two"],
+        ["ctrl+Backspace", [7, 7], "one "],
+        ["ctrl+Delete", [0, 0], " two"],
+      ] as [string, [number, number], string][])(
+        "should delete with %s from %j",
+        async (keys, selection, value) => {
+          field().focus();
+          place(...selection);
+          valueOf(await press(keys));
+          expect(field().value).toBe(value);
+        }
+      );
+
+      it.each([
+        ["ArrowLeft", [3, 3], [2, 2]],
+        ["ArrowRight", [3, 5], [5, 5]],
+        ["shift+ArrowRight", [3, 3], [3, 4]],
+        ["ctrl+ArrowLeft", [6, 6], [4, 4]],
+        ["shift+ctrl+ArrowRight", [0, 0], [0, 3]],
+        ["Home", [3, 3], [0, 0]],
+        ["shift+End", [3, 3], [3, 7]],
+        ["ctrl+a", [3, 3], [0, 7]],
+        ["meta+a", [3, 3], [0, 7]],
+      ] as [string, [number, number], [number, number]][])(
+        "should move the caret with %s from %j",
+        async (keys, selection, expected) => {
+          field().focus();
+          place(...selection);
+          valueOf(await press(keys));
+          const { selectionStart, selectionEnd, value } = field();
+          expect([selectionStart, selectionEnd]).toEqual(expected);
+          expect(value).toBe("one two");
+        }
+      );
+
+      // As recorded with real keys in Firefox, from the seventh position
+      it.each([
+        ["ltr", "שלום עולם טוב", "ArrowRight", [5, 5]],
+        ["ltr", "שלום עולם טוב", "ArrowLeft", [7, 7]],
+        ["ltr", "שלום עולם טוב", "ctrl+ArrowRight", [5, 5]],
+        ["ltr", "שלום עולם טוב", "shift+ArrowRight", [6, 7]],
+        ["rtl", "שלום עולם טוב", "ArrowRight", [5, 5]],
+        ["rtl", "שלום עולם טוב", "shift+ArrowRight", [6, 7]],
+        ["rtl", "שלום עולם טוב", "shift+ArrowLeft", [5, 6]],
+        ["rtl", "hello big world", "ArrowRight", [7, 7]],
+        ["rtl", "hello big world", "ctrl+ArrowRight", [9, 9]],
+        ["rtl", "hello big world", "shift+ArrowLeft", [5, 6]],
+      ] as [string, string, string, [number, number]][])(
+        "should follow the direction of the text, in a field that is %s, holds %j, with %s",
+        async (direction, text, keys, expected) => {
+          field().style.direction = direction;
+          field().value = text;
+          field().focus();
+          place(6, 6);
+          const { note } = valueOf(await press(keys));
+          expect([field().selectionStart, field().selectionEnd]).toEqual(
+            expected
+          );
+          expect(note).not.toMatch(/both directions/);
+        }
+      );
+
+      it.each([
+        ["shift+ArrowRight", ["extend", "forward", "character"]],
+        ["ArrowRight", ["move", "right", "character"]],
+        ["ctrl+shift+ArrowLeft", ["extend", "left", "word"]],
+      ])("should move by %s in an editor", async (keys, expected) => {
+        document.body.innerHTML = `<div id="i" contenteditable tabindex="0">x</div>`;
+        // jsdom has none of this
+        Object.assign(get("#i"), { isContentEditable: true });
+        const modify = jest.fn();
+        Object.assign(getSelection() as Selection, { modify });
+        valueOf(await press(keys, "#i"));
+        expect(modify).toHaveBeenCalledWith(...expected);
+      });
+
+      it("should tell when the text goes in both directions", async () => {
+        field().value = "abc שלום def";
+        const { note } = valueOf(await press("ArrowRight", "#i"));
+        expect(note).toMatch(/goes in both directions/);
+        const { note: atEnd } = valueOf(await press("End", "#i"));
+        expect(atEnd).not.toMatch(/both directions/);
+      });
+
+      it("should tell that the page deletes by itself", async () => {
+        jest
+          .mocked(document.execCommand)
+          .mockImplementationOnce(() =>
+            get("#i").dispatchEvent(
+              new Event("beforeinput", { bubbles: true, cancelable: true })
+            )
+          );
+        const stop = (event: Event) => event.preventDefault();
+        field().addEventListener("beforeinput", stop);
+        const { note } = valueOf(await press("Backspace", "#i"));
+        expect(note).toMatch(/^The page does the deletion.*read the element/);
+
+        place(0, 0);
+        const { note: atStart } = valueOf(await press("Backspace"));
+        expect(atStart).toMatch(/^Nothing was deleted: the caret is at/);
+      });
+
+      it.each([
+        ["one 👩‍💻 two", "ctrl+ArrowRight", "3 9 13"],
+        ["one 👩‍💻 two", "ctrl+ArrowLeft", "10 4 0"],
+        ["a . . b--c", "ctrl+ArrowRight", "1 4 9 10"],
+        ["a . . b--c", "ctrl+ArrowLeft", "9 6 3 0"],
+      ])("should go by word in %j with %s", async (text, keys, stops) => {
+        field().value = text;
+        const start = keys.endsWith("Left") ? text.length : 0;
+        field().focus();
+        place(start, start);
+        const found = [];
+        for (let last = -1; last !== field().selectionStart; ) {
+          last = field().selectionStart as number;
+          found.push(last);
+          valueOf(await press(keys));
+        }
+        expect(found.slice(1).join(" ")).toBe(stops);
+      });
+
+      it("should keep the column through a shorter line", async () => {
+        document.body.innerHTML = `<textarea id="i">first\n\nsecond</textarea>`;
+        field().focus();
+        place(4, 4);
+        valueOf(await press("ArrowDown", undefined, { repeat: 2 }));
+        expect(field().selectionStart).toBe("first\n\nseco".length);
+      });
+
+      it("should write nothing for a character", async () => {
+        const events = recordEvents("keypress", "input");
+        const { note } = valueOf(await press("x", "#i"));
+        expect(note).toMatch(/nothing was written.*type-in-page-element/);
+        expect(events).toEqual(["keypress@i"]);
+        expect(field().value).toBe("one two");
+      });
+
+      it.each([
+        ["readonly", "", /read-only/],
+        ["type", "password", /ask the user to fill it/],
+        ["autocomplete", "cc-number", /ask the user to fill it/],
+      ])(
+        "should not delete with %s=%j, nor tell the page",
+        async (name, value, message) => {
+          field().setAttribute(name, value);
+          const events = recordEvents("keydown", "focusin");
+          expect(errorOf(await press("Backspace", "#i"))).toMatch(message);
+          expect(events).toEqual([]);
+          expect(document.execCommand).not.toHaveBeenCalled();
+        }
+      );
+
+      it("should not delete in what becomes a secret field", async () => {
+        field().addEventListener("keydown", () => {
+          field().type = "password";
+        });
+        expect(errorOf(await press("Backspace", "#i"))).toMatch(/ask the user/);
+        expect(document.execCommand).not.toHaveBeenCalled();
+      });
+
+      it("should tell nothing about a secret when allowed", async () => {
+        field().type = "password";
+        valueOf(await press("End", "#i"));
+        const options = { allowSecretFields: true };
+        const answer = valueOf(await press("Backspace", "#i", options));
+        expect(field().value).toBe("one tw");
+        expect(JSON.stringify(answer)).not.toContain("one");
+        const moved = valueOf(await press("ArrowLeft", "#i"));
+        expect(moved.note).toBeUndefined();
+      });
+    });
+
+    it("should choose with the arrows", async () => {
+      document.body.innerHTML = `<input type="radio" name="r" id="a" checked><input type="radio" name="r" disabled><input type="radio" name="r" id="b">
+        <select id="s"><option>1<option disabled>2<option>3</select><input type="number" id="n" value="5" step="2" min="1"><input type="range" id="g" value="50">`;
+      const events = recordEvents("click", "input", "change");
+      const { element } = valueOf(await press("ArrowDown", "#a"));
+      expect(element).toMatch(/^radio.* focused checked/);
+      expect(document.activeElement?.id).toBe("b");
+      expect(events).toEqual(["click@b", "input@b", "change@b"]);
+
+      const valueAfter = async (keys: string, selector: string) => {
+        valueOf(await press(keys, selector));
+        return get<HTMLInputElement>(selector).value;
+      };
+      expect(await valueAfter("ArrowDown", "#s")).toBe("3");
+      expect(await valueAfter("Home", "#s")).toBe("1");
+      expect(await valueAfter("ctrl+ArrowRight", "#s")).toBe("3");
+      expect(await valueAfter("ArrowLeft", "#s")).toBe("1");
+      expect(await valueAfter("ArrowUp", "#n")).toBe("7");
+      expect(await valueAfter("ArrowLeft", "#g")).toBe("49");
+      expect(await valueAfter("End", "#g")).toBe("100");
+    });
+
+    it("should refuse the choices of payment details, unless allowed", async () => {
+      document.body.innerHTML = `<select id="s" autocomplete="cc-exp-month"><option>1<option>2</select>`;
+      const events = recordEvents("keydown", "change");
+      expect(errorOf(await press("ArrowDown", "#s"))).toMatch(/ask the user/);
+      expect(events).toEqual([]);
+      valueOf(await press("ArrowDown", "#s", { allowSecretFields: true }));
+      expect(get<HTMLSelectElement>("#s").value).toBe("2");
+    });
+
+    it("should refuse a file field", async () => {
+      document.body.innerHTML = `<input type="file" id="f">`;
+      expect(errorOf(await press("Space", "#f"))).toMatch(/upload-page-files/);
+    });
+
+    it("should refuse an element that does not take the focus", async () => {
       document.body.innerHTML = `<h1>Title</h1>`;
-      expect(errorOf(press("Enter", "h1"))).toMatch(/does not take the focus/);
+      expect(errorOf(await press("Enter", "h1"))).toMatch(
+        /does not take the focus/
+      );
     });
   });
 
-  it("should describe an element again, as long as it is in the page", () => {
+  it("should describe an element again, as long as it is in the page", async () => {
     document.body.innerHTML = `<button aria-expanded="false">Menu</button>`;
     const button = get("button");
-    const { ref, element } = valueOf(click("button"));
+    const { ref, element } = valueOf(await click("button"));
     expect(element).toMatch(/collapsed$/);
 
     button.setAttribute("aria-expanded", "true");
@@ -784,6 +1833,50 @@ describe("actions of the page agent", () => {
           Reflect.deleteProperty(element, name);
         }
       }
+    });
+
+    it("should not let Firefox scroll a text area back to its caret", async () => {
+      document.body.innerHTML = `<textarea style="overflow-y: visible">x</textarea>`;
+      const area = get<HTMLTextAreaElement>("textarea");
+      layOut(area, 50, 500);
+      const { focus } = HTMLElement.prototype;
+      area.focus = (options) => {
+        focus.call(area, options);
+        if (!options?.preventScroll) {
+          setTimeout(() => {
+            area.scrollTop = 0;
+          });
+        }
+      };
+      const scrolled = jest.mocked(Element.prototype.scrollIntoView);
+      scrolled.mockClear();
+      await agent().pressKey({
+        ...target("textarea"),
+        press: pressOf("PageDown"),
+        allowSecretFields: false,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(document.activeElement).toBe(area);
+      expect(area.scrollTop).toBeGreaterThan(0);
+      expect(scrolled.mock.contexts).toEqual([area]);
+    });
+
+    it("should scroll a text area with PageDown", async () => {
+      document.body.innerHTML = `<textarea style="overflow-y: visible">x</textarea><input value="x">`;
+      const area = get<HTMLTextAreaElement>("textarea");
+      layOut(area, 50, 500);
+      const press = (selector: string) =>
+        agent().pressKey({
+          ...target(selector),
+          press: pressOf("PageDown"),
+          allowSecretFields: false,
+        });
+      expect(valueOf(await press("textarea")).note).toMatch(
+        /scrolls textbox .* of 450 pixels\. The caret stays/
+      );
+      expect(area.scrollTop).toBeGreaterThan(0);
+      // Firefox does nothing there
+      expect(valueOf(await press("input")).note).toBeUndefined();
     });
 
     it("should scroll the body when it is what scrolls the page", () => {

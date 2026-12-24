@@ -299,19 +299,21 @@ describe("page agent", () => {
       ).toEqual([`button "1" #`, `button "2" #`, `button "3" #`]);
     });
 
-    it("should follow open shadow roots and slots", () => {
-      document.body.innerHTML = `<x-card><button slot="action">Slotted</button><button>Not shown</button></x-card>`;
-      const root = (document.querySelector("x-card") as Element).attachShadow({
-        mode: "open",
-      });
-      root.innerHTML = `
-        <label for="f">Inner label</label><input id="f">
-        <slot name="action"></slot><slot name="none"><button>Fallback</button></slot>`;
+    it.each(["open", "closed"] as const)(
+      "should follow %s shadow roots and their slots",
+      (mode) => {
+        document.body.innerHTML = `<x-card><button slot="action">Slotted</button><button>Not shown</button></x-card>`;
+        const card = document.querySelector("x-card") as Element;
+        const root = card.attachShadow({ mode });
+        root.innerHTML = `
+          <label for="f">Inner label</label><input id="f">
+          <slot name="action"></slot><slot name="none"><button>Fallback</button></slot>`;
 
-      expect(read().tree.replace(/ \[ref=\S+\]/g, "")).toBe(
-        `textbox "Inner label" value=""\nbutton "Slotted"\nbutton "Fallback"`
-      );
-    });
+        expect(read().tree.replace(/ \[ref=\S+\]/g, "")).toBe(
+          `textbox "Inner label" value=""\nbutton "Slotted"\nbutton "Fallback"`
+        );
+      }
+    );
 
     it("should stop at the length limit", () => {
       document.body.innerHTML = "<button>Some button</button>".repeat(100);
@@ -467,21 +469,35 @@ describe("page agent", () => {
       expect(read().tree).not.toContain(shown);
     });
 
-    it("should hide it when the password field was never listed", () => {
-      const html = `<input type="password" style="display: none" value="${shown}">`;
-      document.body.innerHTML = `${html}<x-login></x-login>`;
-      const shadow = (
-        document.querySelector("x-login") as Element
-      ).attachShadow({ mode: "open" });
-      shadow.innerHTML = html;
-      expect(read().tree).toBe("");
-      for (const root of [document, shadow]) {
-        const field = root.querySelector("input") as HTMLInputElement;
-        field.type = "text";
-        field.style.display = "";
-      }
+    it.each(["open", "closed"] as const)(
+      "should hide it when the password field was never listed, in %s shadow roots too",
+      (mode) => {
+        const html = `<input type="password" style="display: none" value="${shown}">`;
+        document.body.innerHTML = `${html}<x-login></x-login>`;
+        const login = document.querySelector("x-login") as Element;
+        const shadow = login.attachShadow({ mode });
+        shadow.innerHTML = html;
+        expect(read().tree).toBe("");
+        for (const root of [document, shadow]) {
+          const field = root.querySelector("input") as HTMLInputElement;
+          field.type = "text";
+          field.style.display = "";
+        }
 
-      expect(read().tree).toMatch(/^.*value hidden\n.*value hidden$/);
+        expect(read().tree).toMatch(/^.*value hidden\n.*value hidden$/);
+      }
+    );
+
+    it("should list the file fields that are not shown", () => {
+      document.body.innerHTML = `
+        <input type="file" aria-label="A" style="display: none">
+        <div style="display: none"><p>Secret</p><input type="file" aria-label="B"><input aria-label="C"></div>`;
+      for (const filter of ["interactive", "all"] as const) {
+        const { tree } = read({ filter });
+        expect(tree).toMatch(/^file "A" \[ref=\S+\] not rendered files=0$/m);
+        expect(tree).toMatch(/^file "B" \[ref=\S+\] not rendered files=0$/m);
+        expect(tree).not.toMatch(/Secret|"C"/);
+      }
     });
 
     it("should only count the files of a file field", () => {

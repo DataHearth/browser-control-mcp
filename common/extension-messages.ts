@@ -135,6 +135,11 @@ export interface ActionDoneExtensionMessage extends ExtensionMessageBase {
   unopenedUrl?: string;
 }
 
+// The answer to "check-upload" when nothing stands against it
+export interface UploadCheckedExtensionMessage extends ExtensionMessageBase {
+  resource: "upload-checked";
+}
+
 export interface PageScrolledExtensionMessage extends ExtensionMessageBase {
   resource: "page-scrolled";
   tabId: number;
@@ -160,6 +165,7 @@ export type ExtensionMessage =
   | WindowResizedExtensionMessage
   | PageElementsExtensionMessage
   | ActionDoneExtensionMessage
+  | UploadCheckedExtensionMessage
   | PageScrolledExtensionMessage;
 
 export interface ExtensionError {

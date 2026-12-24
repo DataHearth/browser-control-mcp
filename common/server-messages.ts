@@ -94,10 +94,30 @@ export interface ReadPageServerMessage extends ServerMessageBase {
   offset?: number;
 }
 
+// An element by its reference, or the one at a point of the visible part of the page, in CSS
+// pixels
+export type MouseTarget = { ref: string } | { x: number; y: number };
+
 export interface ClickElementServerMessage extends ServerMessageBase {
   cmd: "click-element";
   tabId: number;
-  ref: string;
+  target: MouseTarget;
+  button: "left" | "right";
+  // 2 for the left button only
+  count: 1 | 2;
+}
+
+export interface HoverElementServerMessage extends ServerMessageBase {
+  cmd: "hover-element";
+  tabId: number;
+  target: MouseTarget;
+}
+
+export interface DragElementServerMessage extends ServerMessageBase {
+  cmd: "drag-element";
+  tabId: number;
+  from: MouseTarget;
+  to: MouseTarget;
 }
 
 export interface TypeTextServerMessage extends ServerMessageBase {
@@ -121,18 +141,39 @@ export interface PressKeyServerMessage extends ServerMessageBase {
   tabId: number;
   // The focused element when missing
   ref?: string;
-  key:
-    | "Enter"
-    | "Escape"
-    | "Space"
-    | "ArrowUp"
-    | "ArrowDown"
-    | "ArrowLeft"
-    | "ArrowRight"
-    | "Home"
-    | "End"
-    | "PageUp"
-    | "PageDown";
+  // A named key such as "Enter", or one printable character
+  key: string;
+  modifiers: ("ctrl" | "shift" | "alt" | "meta")[];
+  // From 1 to 100
+  repeat: number;
+}
+
+export interface UploadedFileInfo {
+  // Without its folder
+  name: string;
+  type: string;
+  lastModified: number;
+}
+
+export interface UploadedFile extends UploadedFileInfo {
+  // In base64
+  data: string;
+}
+
+// Comes without any file before they are read, then before their content, which stays in the
+// server when they are refused
+export interface CheckUploadServerMessage extends ServerMessageBase {
+  cmd: "check-upload";
+  tabId: number;
+  ref: string;
+  files: UploadedFileInfo[];
+}
+
+export interface UploadFilesServerMessage extends ServerMessageBase {
+  cmd: "upload-files";
+  tabId: number;
+  ref: string;
+  files: UploadedFile[];
 }
 
 export interface ScrollPageServerMessage extends ServerMessageBase {
@@ -159,9 +200,13 @@ export type ServerMessage =
   | ResizeWindowServerMessage
   | ReadPageServerMessage
   | ClickElementServerMessage
+  | HoverElementServerMessage
+  | DragElementServerMessage
   | TypeTextServerMessage
   | SelectOptionsServerMessage
   | PressKeyServerMessage
+  | CheckUploadServerMessage
+  | UploadFilesServerMessage
   | ScrollPageServerMessage;
 
 export type ServerMessageRequest = ServerMessage & { correlationId: string };

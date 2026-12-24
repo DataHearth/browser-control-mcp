@@ -54,7 +54,7 @@ export async function callPageAgent<M extends keyof PageAgent>(
   method: M,
   argument: Parameters<PageAgent[M]>[0],
   deadline?: number
-): Promise<ReturnType<PageAgent[M]> | null | undefined> {
+): Promise<Awaited<ReturnType<PageAgent[M]>> | null | undefined> {
   const code = createAgentCall(method, argument, deadline);
   const [result] = await executeScript(tabId, { code });
   return result;

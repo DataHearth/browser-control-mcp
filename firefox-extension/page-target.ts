@@ -12,6 +12,7 @@ import {
   flatChildren,
   focusedElement,
   isElement,
+  isFileField,
   lineOf,
   linkUrlOf,
   MAX_NAME_LENGTH,
@@ -56,7 +57,12 @@ const isSubmitButton = (element: Element): element is FormButton =>
 
 /* Checks */
 
-export function checkUsable(element: Element): void {
+/**
+ * Checks that the page lets the user act on an element
+ * @param isOnlyFocused When nothing is done to it: the arrows go through the disabled items of a
+ * menu
+ */
+export function checkEnabled(element: Element, isOnlyFocused = false): void {
   const path = pathOf(element);
   if (path.some((node) => node.hasAttribute("inert"))) {
     throw new Error(
@@ -66,18 +72,23 @@ export function checkUsable(element: Element): void {
   const control = controlOf(element);
   const isDisabled = (node: Element) =>
     (DISABLEABLE_TAGS.includes(tagOf(node)) && node.matches(":disabled")) ||
-    node.getAttribute("aria-disabled")?.toLowerCase() === "true";
+    (!isOnlyFocused &&
+      node.getAttribute("aria-disabled")?.toLowerCase() === "true");
   if (path.some(isDisabled) || (control && isDisabled(control))) {
     throw new Error(
       "That element is disabled. Something else in the page has to be done first, such as filling a required field."
     );
   }
+}
+
+export function checkUsable(element: Element, isOnlyFocused = false): void {
+  checkEnabled(element, isOnlyFocused);
   if (FRAME_TAGS.includes(tagOf(element))) {
     throw new Error(
       "That element holds another page, which these tools cannot act on"
     );
   }
-  checkNotFileField(path);
+  checkNotFileField(pathOf(element));
 }
 
 export function checkVisible(element: Element): void {
@@ -94,10 +105,14 @@ export const createHiddenError = (): Error =>
     "That element is not visible at the moment. Read the page again: something may have to be opened first, or the page may show another element in its place."
   );
 
+export const findFileField = (path: Element[]): Element | undefined =>
+  path.map((node) => controlOf(node) ?? node).find(isFileField);
+
 function checkNotFileField(path: Element[]): void {
-  if (path.some((node) => inputOf(controlOf(node) ?? node)?.type === "file")) {
+  const field = findFileField(path);
+  if (field) {
     throw new Error(
-      "That element chooses a file, which only the user can do: ask the user to choose the file in the tab"
+      `That element chooses a file, which only upload-page-files can do. Give it this reference: ${lineOf(field)}`
     );
   }
 }
@@ -354,7 +369,10 @@ export function withFocusEvents<T>(action: () => T): T {
  */
 export function focus(element: HTMLElement): void {
   if (focusedElement() !== element) {
-    withFocusEvents(() => element.focus());
+    // Else Firefox scrolls a text field to its caret a moment later, which undoes what a key
+    // scrolled in the meantime
+    withFocusEvents(() => element.focus({ preventScroll: true }));
+    scrollTo(element, { block: "nearest", inline: "nearest" });
   }
   const focused = focusedElement();
   if (!element.isConnected) {
@@ -373,17 +391,85 @@ export function focus(element: HTMLElement): void {
   }
 }
 
+/* Time */
+
+// Three frames: what a page puts off to the next one is done
+const PAUSE_MS = 50;
+
+let isPageLeaving = false;
+let endPause: (() => void) | undefined;
+
+/**
+ * Tells whether the page is on its way to another one, during watchDeparture()
+ */
+export const isLeaving = (): boolean => isPageLeaving;
+
+/**
+ * Gives a turn to the timers of the page. In a tab in the background, it lasts a second.
+ */
+export const pause = (): Promise<void> =>
+  new Promise((resolve) => {
+    if (isPageLeaving) {
+      resolve();
+      return;
+    }
+    endPause = resolve;
+    setTimeout(resolve, PAUSE_MS);
+  });
+
+/**
+ * Gives a turn to what the page has put off, but for its timers. Unlike a timer, it does not
+ * last longer in a tab in the background.
+ */
+export const nextTask = (): Promise<void> =>
+  new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+
+/**
+ * Notices, during an action, that the page starts to go away. The pauses end there: executeScript
+ * never answers for a promise that is still pending when its page is gone.
+ */
+export async function watchDeparture<T>(action: () => Promise<T>): Promise<T> {
+  const leave = () => {
+    isPageLeaving = true;
+    endPause?.();
+  };
+  isPageLeaving = false;
+  // Not for longer than the action: such a listener can keep Firefox from caching the page
+  window.addEventListener("beforeunload", leave);
+  try {
+    return await action();
+  } finally {
+    window.removeEventListener("beforeunload", leave);
+  }
+}
+
 /* Results */
 
 /**
- * Does something to an element, and describes it as it is then, or was if it left the page
+ * Remembers an element before it is acted on. The result then describes it as it has become, or
+ * as it was if it left the page.
  */
+export function startAction(element: Element): (note?: string) => ActionResult {
+  const ref = referenceOf(element);
+  const line = lineOf(element);
+  return (note) => ({
+    ref,
+    element: element.isConnected ? lineOf(element) : line,
+    note,
+  });
+}
+
 export function describeAction(
   element: Element,
   action: () => string | undefined
 ): ActionResult {
-  const ref = referenceOf(element);
-  const line = lineOf(element);
-  const note = action();
-  return { ref, element: element.isConnected ? lineOf(element) : line, note };
+  const describe = startAction(element);
+  return describe(action());
 }

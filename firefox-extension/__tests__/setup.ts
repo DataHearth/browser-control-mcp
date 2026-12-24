@@ -118,6 +118,23 @@ Object.defineProperty(navigator, "locks", {
   },
 });
 
+// Firefox gives them to extensions, closed or not. jsdom has no way to reach the closed ones.
+// Some tests run without a page.
+if (typeof Element !== "undefined") {
+  const shadowRoots = new WeakMap<Element, ShadowRoot>();
+  const { attachShadow } = Element.prototype;
+  Element.prototype.attachShadow = function (this: Element, init) {
+    const root = attachShadow.call(this, init);
+    shadowRoots.set(this, root);
+    return root;
+  };
+  Object.defineProperty(Element.prototype, "openOrClosedShadowRoot", {
+    get(this: Element) {
+      return shadowRoots.get(this) ?? null;
+    },
+  });
+}
+
 beforeEach(() => {
   setStorage({});
   storageListeners.length = 0;

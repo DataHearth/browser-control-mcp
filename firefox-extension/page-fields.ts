@@ -28,9 +28,9 @@ import {
   tagOf,
 } from "./page-tree";
 
-type TextControl = HTMLInputElement | HTMLTextAreaElement;
+export type TextControl = HTMLInputElement | HTMLTextAreaElement;
 
-const FORMATS: Record<string, string> = {
+export const FORMATS: Record<string, string> = {
   color: "#rrggbb",
   date: "YYYY-MM-DD",
   "datetime-local": "YYYY-MM-DDTHH:MM",
@@ -45,6 +45,13 @@ const FORMATS: Record<string, string> = {
 const MAX_EDITOR_LINES = 2000;
 
 /* Text */
+
+// The fields whose text the user types, with or without a format
+export const isTextControl = (element: Element): element is TextControl =>
+  tagOf(element) === "textarea" ||
+  /^(email|number|password|search|tel|text|url)$/.test(
+    inputOf(element)?.type ?? ""
+  );
 
 export function typeText({
   ref,
@@ -89,7 +96,7 @@ export function typeText({
   });
 }
 
-function editingHostOf(element: Element): HTMLElement | null {
+export function editingHostOf(element: Element): HTMLElement | null {
   let host: HTMLElement | null = null;
   let node = element as HTMLElement | null;
   while (node?.isContentEditable) {
@@ -99,7 +106,7 @@ function editingHostOf(element: Element): HTMLElement | null {
   return host;
 }
 
-function checkTypable(
+export function checkTypable(
   field: Element,
   control: TextControl | null,
   host: Element | null,
@@ -125,7 +132,10 @@ function checkTypable(
   }
 }
 
-function checkNotSecret(field: Element, allowSecretFields: boolean): void {
+export function checkNotSecret(
+  field: Element,
+  allowSecretFields: boolean
+): void {
   if (!allowSecretFields && hasSecretValue(field)) {
     throw new Error(
       "That field holds a password, a code or payment details, so the MCP server may not fill it: ask the user to fill it in the tab"
@@ -135,7 +145,7 @@ function checkNotSecret(field: Element, allowSecretFields: boolean): void {
 
 // Not before the field has the focus: some pages keep it from being filled by the browser until
 // then
-function checkWritable(field: Element): void {
+export function checkWritable(field: Element): void {
   if (
     (field as Partial<TextControl>).readOnly ||
     field.getAttribute("aria-readonly")?.toLowerCase() === "true"
@@ -251,8 +261,22 @@ function typeInControl(
 const describeContent = (content: string): string =>
   `Its content, of length ${content.length}, is ${quote(clip(content, MAX_VALUE_LENGTH))}.`;
 
-// Editors keep their own state, and follow the events of the browser's own editing commands.
-// Unlike events made here, these are trusted, and Firefox sends "beforeinput" for them.
+/**
+ * Runs an editing command of the browser. Unlike events made here, its own are trusted, and
+ * Firefox sends "beforeinput" for it.
+ * @returns Whether the page let Firefox do it. Many editors do it themselves, and later.
+ */
+export function edit(command: string, value?: string): boolean {
+  let event: Event | undefined;
+  const keepEvent = (beforeInput: Event) => {
+    event = beforeInput;
+  };
+  window.addEventListener("beforeinput", keepEvent, true);
+  document.execCommand(command, false, value);
+  window.removeEventListener("beforeinput", keepEvent, true);
+  return !event?.defaultPrevented;
+}
+
 function typeInEditor(
   editor: HTMLElement,
   text: string,
@@ -261,21 +285,14 @@ function typeInEditor(
   checkWritable(editor);
   const before = editor.innerText;
   if (mode === "append") {
-    placeCaretAtEnd(editor);
+    getSelection()?.collapse(...edgeOf(editor, true));
   } else {
     getSelection()?.selectAllChildren(editor);
   }
 
   let isPrevented = false;
   const execute = (command: string, value?: string) => {
-    let event: Event | undefined;
-    const keepEvent = (beforeInput: Event) => {
-      event = beforeInput;
-    };
-    window.addEventListener("beforeinput", keepEvent, true);
-    document.execCommand(command, false, value);
-    window.removeEventListener("beforeinput", keepEvent, true);
-    isPrevented ||= !!event?.defaultPrevented;
+    isPrevented = !edit(command, value) || isPrevented;
   };
   if (text === "" && mode === "replace") {
     execute("delete");
@@ -304,25 +321,36 @@ function typeInEditor(
     : `The field does not hold the text asked. ${describeContent(editor.innerText)}`;
 }
 
-// In the last block, not after it: what is typed there would be a new one
-function placeCaretAtEnd(editor: HTMLElement): void {
-  let end: Node = editor;
+/**
+ * Finds the start or the end of the text of an editor: in its first or last block, not outside
+ * of it, where what is typed would be a new one
+ */
+export function edgeOf(
+  editor: HTMLElement,
+  isEnd: boolean
+): [node: Node, offset: number] {
+  const childOf = (node: Node) => (isEnd ? node.lastChild : node.firstChild);
+  let edge: Node = editor;
+  let child = childOf(edge);
   while (
-    end.lastChild &&
-    (!isElement(end.lastChild) ||
-      ((end.lastChild as HTMLElement).isContentEditable &&
-        !["br", "img"].includes(tagOf(end.lastChild))))
+    child &&
+    (!isElement(child) ||
+      ((child as HTMLElement).isContentEditable &&
+        !["br", "img"].includes(tagOf(child))))
   ) {
-    end = end.lastChild;
+    edge = child;
+    child = childOf(edge);
+  }
+  if (!isEnd) {
+    return [edge, 0];
   }
   // A line break at the end only gives its height to an empty line
-  const isAfterBreak =
-    end.lastChild && isElement(end.lastChild) && tagOf(end.lastChild) === "br";
+  const isAfterBreak = child && isElement(child) && tagOf(child) === "br";
   const length =
-    end.nodeType === Node.TEXT_NODE
-      ? (end as Text).length
-      : end.childNodes.length;
-  getSelection()?.collapse(end, isAfterBreak ? length - 1 : length);
+    edge.nodeType === Node.TEXT_NODE
+      ? (edge as Text).length
+      : edge.childNodes.length;
+  return [edge, isAfterBreak ? length - 1 : length];
 }
 
 /* Lists of choices */

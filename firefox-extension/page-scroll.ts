@@ -3,10 +3,12 @@
  */
 import type { ElementOptions, ScrollResult } from "./page-agent-types";
 import { checkVisible, getElement, scrollTo } from "./page-target";
-import { lineOf, pathOf } from "./page-tree";
+import { lineOf, pathOf, tagOf } from "./page-tree";
 
 // Keeps a part of what was visible, to read on
 const SCREEN_SHARE = 0.85;
+// Firefox counts five characters of the font
+const HORIZONTAL_KEY_DISTANCE = 50;
 
 export function scroll({
   ref,
@@ -40,6 +42,49 @@ export function scroll({
   return describePosition(container, page);
 }
 
+/**
+ * Scrolls what a key does, from the element that has the focus
+ * @returns What it did, in plain English
+ */
+export function scrollByKey(
+  focused: Element,
+  key: string,
+  isBackward: boolean
+): string {
+  const isVertical = key !== "ArrowLeft" && key !== "ArrowRight";
+  const page = getPage(isVertical);
+  const container = findContainer(focused, isVertical) ?? page;
+  const { clientHeight, scrollHeight } = container;
+  const line = lineHeightOf(container);
+  // Firefox keeps a tenth of the screen in view, or two lines if they are smaller
+  const screen = clientHeight - Math.min(clientHeight / 10, 2 * line);
+  const distances: Record<string, number> = {
+    ArrowUp: -3 * line,
+    ArrowDown: 3 * line,
+    ArrowLeft: -HORIZONTAL_KEY_DISTANCE,
+    ArrowRight: HORIZONTAL_KEY_DISTANCE,
+    PageUp: -screen,
+    PageDown: screen,
+    Space: isBackward ? -screen : screen,
+    Home: -scrollHeight,
+    End: scrollHeight,
+  };
+  container.scrollBy({
+    behavior: "instant",
+    [isVertical ? "top" : "left"]: distances[key],
+  });
+  const { element, ...position } = describePosition(container, page);
+  const [reached, max] = isVertical
+    ? [position.scrollY, position.maxScrollY]
+    : [position.scrollX, position.maxScrollX];
+  return `The key scrolls ${element ?? "the page"}, which is now at ${reached} of ${max} pixels.`;
+}
+
+function lineHeightOf(element: Element): number {
+  const { lineHeight, fontSize } = getComputedStyle(element);
+  return parseFloat(lineHeight) || parseFloat(fontSize) * 1.2 || 19;
+}
+
 // The element that scrolls the page: some pages leave it to their body
 function getPage(isVertical?: boolean): Element {
   const { body, documentElement, scrollingElement } = document;
@@ -69,8 +114,11 @@ function canScroll(element: Element, isVertical?: boolean): boolean {
     return false;
   }
   const { overflowX, overflowY } = getComputedStyle(element);
+  // Firefox says "visible" for a text area, which scrolls all the same
+  const scrolling =
+    tagOf(element) === "textarea" ? /auto|scroll|visible/ : /auto|scroll/;
   const overflows = (overflow: string, size: number, visibleSize: number) =>
-    /auto|scroll/.test(overflow) && size > visibleSize;
+    scrolling.test(overflow) && size > visibleSize;
   return (
     (isVertical !== false &&
       overflows(overflowY, element.scrollHeight, element.clientHeight)) ||

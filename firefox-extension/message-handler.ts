@@ -15,7 +15,7 @@ import { getCaptureRect } from "./capture-region";
 import { navigateTab, openTab } from "./navigation";
 import { resizeWindow } from "./own-windows";
 import { checkTabAccess } from "./page-access";
-import { performAction, scrollPage } from "./page-actions";
+import { checkUpload, performAction, scrollPage } from "./page-actions";
 import { readPage } from "./page-reader";
 
 // Time to let a newly foregrounded tab paint before capturing it
@@ -37,9 +37,10 @@ export class MessageHandler {
       );
     }
 
-    this.addAuditLogForReq(req).catch((error) => {
-      console.error("Failed to add audit log entry:", error);
-    });
+    // One entry for each use of a tool: the content of the files comes next, unless this fails
+    if (req.cmd !== "check-upload") {
+      this.addAuditLogForReq(req);
+    }
 
     switch (req.cmd) {
       case "open-tab":
@@ -106,10 +107,23 @@ export class MessageHandler {
           ...(await readPage(req)),
         });
         break;
+      case "check-upload":
+        await checkUpload(req).catch((error) => {
+          this.addAuditLogForReq(req);
+          throw error;
+        });
+        await this.client.sendResourceToServer({
+          resource: "upload-checked",
+          correlationId: req.correlationId,
+        });
+        break;
       case "click-element":
+      case "hover-element":
+      case "drag-element":
       case "type-text":
       case "select-options":
       case "press-key":
+      case "upload-files":
         await this.client.sendResourceToServer({
           resource: "action-done",
           correlationId: req.correlationId,
@@ -153,7 +167,9 @@ export class MessageHandler {
       url: contextUrl,
     };
 
-    await addAuditLogEntry(auditEntry);
+    await addAuditLogEntry(auditEntry).catch((error) => {
+      console.error("Failed to add audit log entry:", error);
+    });
   }
 
   private async closeTabs(

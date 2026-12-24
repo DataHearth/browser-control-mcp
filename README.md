@@ -19,7 +19,7 @@ The MCP server supports the following tools:
 - Read a webpage's structure: headings, links, buttons and form fields with their values (requires user consent)
 - Find and highlight text in a browser tab (requires user consent)
 - Capture a screenshot of a tab's visible area, or of a part of it (requires user consent per tab)
-- Click an element, fill in a field, choose the options of a list, press a key and scroll, only in the tabs it opened (off by default, see [Page interaction](#page-interaction), and requires user consent)
+- Click, hover or drag an element or a point, fill in a field, choose the options of a list, press keys and shortcuts, upload files of the folders you chose, and scroll, only in the tabs it opened (off by default, see [Page interaction](#page-interaction), and requires user consent)
 
 ## Example use-cases:
 
@@ -59,12 +59,15 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 
 ### Page interaction
 
-The tools that act on a page are off by default. To turn them on, open the extension's options page (in `about:addons`) and enable those you need: "Click Page Element", "Type in Page Element", "Select Page Options", "Press Page Key" and "Scroll Page".
+The tools that act on a page are off by default. To turn them on, open the extension's options page (in `about:addons`) and enable those you need: "Click Page Element", "Hover Page Element", "Drag Page Element", "Type in Page Element", "Select Page Options", "Press Page Key", "Upload Page Files" and "Scroll Page".
 
 - They only work in the tabs that the assistant opened, on the sites that you granted access to.
 - They can send forms, so buy, publish or delete something in your name. The assistant is told to ask you first, but nothing enforces it: watch what it does.
-- Fields and lists that a page marks as passwords, one-time codes or payment details are refused, except on your own computer (`localhost`). Choosing a file is always refused.
+- Fields and lists that a page marks as passwords, one-time codes or payment details are refused, except on your own computer (`localhost`).
+- "Upload Page Files" only sends files of the folders that you name in `UPLOAD_FOLDERS`, or in the settings of the Claude Desktop extension: none by default. Hidden files and folders, whose name starts with a dot, are refused, as are links that lead out of these folders, and more than 10 MB at once. The site gets the name, size, type and date of a file, not its path. Name folders that hold nothing private: whatever is in them can be sent to any site that you granted access to.
 - Pages can tell these actions from yours (`isTrusted` is `false`), and some ignore them. Firefox also usually blocks the new tabs and windows that they open.
+- Only the scripts of a page notice the pointer: what it shows with styles alone (`:hover`) stays hidden. A right click opens the page's own menu, never Firefox's.
+- Keys never read or change the clipboard, so copy, cut and paste do nothing by themselves. Firefox's own shortcuts, such as `Ctrl+T` or `F5`, only reach the page.
 - A dialog opened by the page, such as a confirmation, waits for you: the assistant cannot answer it.
 
 ## Installation
@@ -72,7 +75,7 @@ The tools that act on a page are off by default. To turn them on, open the exten
 ### Option 1: Install the Firefox and Claude Desktop extensions
 
 1. Download and open the Firefox extension / add-on, signed by Mozilla: [browser-control-mcp.xpi](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.xpi). It needs Firefox 140 or later and updates itself. Complete the installation based on the instructions in the "Manage extension" page, which will open automatically after installation.
-2. Download the Claude Desktop extension: [browser-control-mcp.dxt](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.dxt). Open it or drag it into Claude Desktop's settings window, then make sure to enable it. This will only work with the latest versions of Claude Desktop, which does not update it: download it again for a new version.
+2. Download the Claude Desktop extension: [browser-control-mcp.dxt](https://github.com/DataHearth/browser-control-mcp/releases/latest/download/browser-control-mcp.dxt). Open it or drag it into Claude Desktop's settings window, then make sure to enable it. This will only work with the latest versions of Claude Desktop, which does not update it: download it again for a new version. To let the assistant upload files, choose folders in its "Folders of files to upload" setting (see [Page interaction](#page-interaction)).
 
 If you wish to install the MCP server locally, see the MCP configuration below.
 
@@ -131,6 +134,8 @@ Replace `/path/to/repo` with the correct path.
 
 Set the EXTENSION_SECRET to the value shown on the extension's preferences page in Firefox (you can access it at `about:addons`). The MCP server uses the first free port from 8089 to 8098 to communicate with the extension, which finds it on its own: up to ten MCP clients can share the browser. To force a port, set the EXTENSION_PORT environment variable. If it is outside that range, add it on the preferences page as well.
 
+To let the assistant upload files, set the UPLOAD_FOLDERS environment variable to the absolute paths of the folders that it may take them from, separated by `:` (`;` on Windows), such as `"UPLOAD_FOLDERS": "/home/me/to-upload"`. Without it, no file can be sent (see [Page interaction](#page-interaction)).
+
 It might take a few seconds for the MCP server to connect to the extension, or about half a minute after a failed attempt.
 
 ##### Configure the MCP server with Docker
@@ -141,7 +146,7 @@ Alternatively, you can use a Docker-based configuration. To do so, build the mcp
 docker build -t browser-control-mcp .
 ```
 
-and use the configuration below. The port must be the same on both sides of the mapping, because the handshake covers it: for another one, such as 8090, use `127.0.0.1:8090:8090` and add `-e EXTENSION_PORT=8090`.
+and use the configuration below. The port must be the same on both sides of the mapping, because the handshake covers it: for another one, such as 8090, use `127.0.0.1:8090:8090` and add `-e EXTENSION_PORT=8090`. To upload files, mount their folder read-only under the same path, with `-v /home/me/to-upload:/home/me/to-upload:ro`, and add `-e UPLOAD_FOLDERS=/home/me/to-upload`.
 
 ```json
 {

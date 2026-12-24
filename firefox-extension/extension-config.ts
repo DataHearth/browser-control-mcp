@@ -99,7 +99,21 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
     id: "click-page-element",
     name: "Click Page Element",
-    description: `Allows the MCP server to click links, buttons and other elements of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    description: `Allows the MCP server to click, double-click and right-click links, buttons and any other point of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "hover-page-element",
+    name: "Hover Page Element",
+    description: `Allows the MCP server to move the pointer over the elements of web pages, which can open menus. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "drag-page-element",
+    name: "Drag Page Element",
+    description: `Allows the MCP server to drag and drop the elements of web pages, which can move or change things there. ${PAGE_ACTION_SCOPE}`,
     enabledByDefault: false,
     actsOnPages: true,
   },
@@ -120,7 +134,14 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
     id: "press-page-key",
     name: "Press Page Key",
-    description: `Allows the MCP server to press Enter, Escape, Space and the navigation keys in web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    description: `Allows the MCP server to press any key in web pages, with their keyboard shortcuts, which can send forms and delete text. The clipboard and the shortcuts of Firefox stay out of reach. ${PAGE_ACTION_SCOPE}`,
+    enabledByDefault: false,
+    actsOnPages: true,
+  },
+  {
+    id: "upload-page-files",
+    name: "Upload Page Files",
+    description: `Allows the MCP server to send files of your computer to websites: only those of the folders you named in its own settings (UPLOAD_FOLDERS), none by default. ${PAGE_ACTION_SCOPE}`,
     enabledByDefault: false,
     actsOnPages: true,
   },
@@ -148,9 +169,13 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "resize-window": "resize-browser-window",
   "read-page": "read-page-elements",
   "click-element": "click-page-element",
+  "hover-element": "hover-page-element",
+  "drag-element": "drag-page-element",
   "type-text": "type-in-page-element",
   "select-options": "select-page-options",
   "press-key": "press-page-key",
+  "check-upload": "upload-page-files",
+  "upload-files": "upload-page-files",
   "scroll-page": "scroll-page",
 };
 

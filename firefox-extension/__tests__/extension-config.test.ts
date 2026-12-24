@@ -287,9 +287,12 @@ describe("tools without a stored value", () => {
     const disabled = Object.keys(settings).filter((id) => !settings[id]);
     expect(disabled).toEqual([
       "click-page-element",
+      "hover-page-element",
+      "drag-page-element",
       "type-in-page-element",
       "select-page-options",
       "press-page-key",
+      "upload-page-files",
       "scroll-page",
     ]);
     expect(

@@ -1,265 +1,208 @@
 /**
- * Clicks for the page agent: the events of a mouse, whose default actions Firefox does
+ * Clicks for the page agent, whose default actions Firefox does, and the pointer that only stays
+ * on an element
  */
 import type {
   ActionResult,
-  ElementOptions,
+  MouseButton,
+  MouseTarget,
   TargetInfo,
 } from "./page-agent-types";
 import {
+  createMouseEvent,
+  createPointerEvent,
+  elementAt,
+  type Located,
+  locate,
+  moveOnto,
+  press,
+  release,
+  type Spot,
+  withPointerCapture,
+} from "./page-mouse";
+import {
   checkActivation,
   checkUsable,
-  controlOf,
-  createHiddenError,
   describeAction,
   describeInvalidField,
-  findShown,
   getClickUrl,
-  getElement,
   getSubmitButton,
-  isButton,
-  scrollTo,
+  isLeaving,
+  pause,
   send,
+  startAction,
   withFocusEvents,
 } from "./page-target";
-import {
-  focusedElement,
-  isLink,
-  lineOf,
-  MAX_NAME_LENGTH,
-  pathOf,
-  quote,
-  tagOf,
-  textOf,
-} from "./page-tree";
+import { lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
 
-interface Point {
-  x: number;
-  y: number;
+export function inspectClick({
+  target,
+  button,
+}: {
+  target: MouseTarget;
+  button: MouseButton;
+}): TargetInfo {
+  const { element, hit } = locate(target);
+  return {
+    ref: referenceOf(element),
+    element: lineOf(element),
+    targetUrl: button === "left" ? getClickUrl(pathOf(hit)) : undefined,
+  };
 }
 
-// Where to click to act on an element
-interface Spot extends Point {
-  // The innermost element at that point
-  hit: Element;
-  // The element to act on, or its label
-  clicked: Element;
-}
-
-export function inspectClick({ ref }: ElementOptions): TargetInfo {
-  const element = getElement(ref);
-  const { hit } = findSpot(element);
-  return { element: lineOf(element), targetUrl: getClickUrl(pathOf(hit)) };
-}
-
-export function click({
-  ref,
+export async function click({
+  target,
+  button,
+  count,
+  expectedRef,
   expectedTargetUrl,
-}: ElementOptions & { expectedTargetUrl?: string }): ActionResult {
-  const element = getElement(ref);
-  checkClick(pathOf(findSpot(element).hit), expectedTargetUrl);
-  return describeAction(element, () => {
-    const { hit } = movePointer(findSpot(element));
-    // Something may show, or move away, when the pointer arrives
-    const spot = findSpot(element);
-    if (spot.hit !== hit) {
-      movePointer(spot);
+}: {
+  target: MouseTarget;
+  button: MouseButton;
+  count: 1 | 2;
+  expectedRef: string;
+  expectedTargetUrl?: string;
+}): Promise<ActionResult> {
+  const isLeft = button === "left";
+  if (!isLeft && count === 2) {
+    throw new Error("Only the left button can click twice");
+  }
+  const { element, hit } = locate(target);
+  if (referenceOf(element) !== expectedRef) {
+    throw new Error(
+      `The page changed in the meantime: another element is there, so nothing was done. It is now ${lineOf(element)}`
+    );
+  }
+  if (isLeft) {
+    checkClick(pathOf(hit), expectedTargetUrl);
+  }
+
+  const describe = startAction(element);
+  return withPointerCapture(async () => {
+    const spot = moveOnto(target, element);
+    if (!isLeft) {
+      return describe(rightClickAt(spot));
     }
-    return clickAt(spot, expectedTargetUrl);
+    const first = clickAt(spot, expectedTargetUrl, 1);
+    return describe(
+      count === 1 || !first.clicked
+        ? first.note
+        : await clickAgain(spot, expectedTargetUrl, first)
+    );
+  });
+}
+
+export function hover({ target }: { target: MouseTarget }): ActionResult {
+  const { element } = locate(target);
+  return describeAction(element, () => {
+    moveOnto(target, element);
+    return undefined;
   });
 }
 
 const checkClick = (path: Element[], expectedUrl: string | undefined) =>
   checkActivation(path, getClickUrl(path), expectedUrl);
 
-/* Where to click */
-
-function findSpot(element: Element): Spot {
-  checkUsable(element);
-  // The field itself may be hidden behind its label
-  const labels = (element as Partial<HTMLInputElement>).labels ?? [];
-  const candidates = [element, ...labels];
-  // The point is on another control, which is in the element
-  let fallback: Spot | undefined;
-  // The same for a label, whose field such a click does not reach
-  let otherControl: Element | undefined;
-  let obstacle: Element | undefined;
-  let hasArea = false;
-  for (const mayScroll of [false, true]) {
-    obstacle = undefined;
-    for (const clicked of candidates) {
-      if (mayScroll) {
-        scrollTo(clicked, { block: "center", inline: "center" });
-      }
-      const areas = findShown(clicked)?.areas ?? [];
-      hasArea ||= areas.length > 0;
-      for (const point of pointsIn(areas)) {
-        const hit = elementAt(point);
-        if (!hit) {
-          continue;
-        }
-        const path = pathOf(hit);
-        // The label may lie over its field
-        const reached = path.find(
-          (node) => node === clicked || controlOf(node) === element
-        );
-        if (reached) {
-          const spot = { ...point, hit, clicked: reached };
-          const inner = findInnerControl(path, reached);
-          if (!inner) {
-            return spot;
-          }
-          if (
-            tagOf(reached) === "label" &&
-            (isLink(inner) || isButton(inner))
-          ) {
-            otherControl ??= inner;
-          } else {
-            fallback ??= spot;
-          }
-        } else {
-          obstacle ??= hit;
-        }
-      }
-    }
-    if (fallback) {
-      return fallback;
-    }
-  }
-  if (otherControl) {
-    throw new Error(
-      `A click on that label would not reach its field, but another element in it: ${lineOf(otherControl)}. ` +
-        "Try press-page-key with Space on the same reference, or ask the user to click it."
-    );
-  }
-  if (obstacle) {
-    throw createObstacleError(element, obstacle);
-  }
-  throw hasArea
-    ? new Error(
-        "That element is out of the visible part of the page, and scrolling does not bring it there"
-      )
-    : createHiddenError();
+interface Click {
+  // Nothing when there was no click
+  clicked?: Element;
+  // Whether the page let its default action happen
+  isAllowed?: boolean;
+  note?: string;
 }
-
-// The middle of what is visible first, then other points, since something small may cover it
-function* pointsIn(areas: DOMRect[]): Generator<Point, undefined> {
-  for (const position of [
-    [0.5, 0.5],
-    [0.2, 0.5],
-    [0.8, 0.5],
-    [0.5, 0.2],
-    [0.5, 0.8],
-    // The box that a label draws in place of its field
-    [0.02, 0.5],
-    [0.98, 0.5],
-  ]) {
-    for (const area of areas) {
-      const left = Math.max(area.left, 0);
-      const top = Math.max(area.top, 0);
-      const width = Math.min(area.right, innerWidth) - left;
-      const height = Math.min(area.bottom, innerHeight) - top;
-      if (width > 0 && height > 0) {
-        yield {
-          x: Math.floor(left + width * position[0]),
-          y: Math.floor(top + height * position[1]),
-        };
-      }
-    }
-  }
-}
-
-function elementAt({ x, y }: Point): Element | null {
-  let element = document.elementFromPoint(x, y);
-  while (element?.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) {
-      break;
-    }
-    element = inner;
-  }
-  return element;
-}
-
-// What a click there activates instead of the element to click, or as well
-const findInnerControl = (
-  path: Element[],
-  clicked: Element
-): Element | undefined =>
-  // A link is followed wherever it is clicked
-  isLink(clicked)
-    ? undefined
-    : path
-        .slice(0, Math.max(path.indexOf(clicked), 0))
-        .find(
-          (node) =>
-            isLink(node) || node.matches("button, [role=button], [role=link]")
-        );
-
-function createObstacleError(element: Element, obstacle: Element): Error {
-  const path = pathOf(element);
-  if (path.includes(obstacle)) {
-    return new Error(
-      `That element does not take clicks: one there reaches what is around it, ${lineOf(obstacle)}. Read the page again to find what to click.`
-    );
-  }
-  // All of what covers the element: a whole banner rather than a paragraph in it
-  const cover = pathOf(obstacle)
-    .filter((node) => !path.includes(node))
-    .pop() as Element;
-  const text = textOf(cover, MAX_NAME_LENGTH);
-  return new Error(
-    `That element is covered by another one: ${lineOf(cover)}` +
-      (text ? `, whose text starts with ${quote(text)}` : "") +
-      ". Close it first, or scroll the page. read-page-elements with that reference lists what it contains."
-  );
-}
-
-/* The events of the mouse */
-
-let hovered: WeakRef<Element> | undefined;
 
 function clickAt(
   spot: Spot,
-  expectedUrl: string | undefined
-): string | undefined {
+  expectedUrl: string | undefined,
+  detail: number
+): Click {
   const { hit, clicked } = spot;
-  const path = pathOf(hit);
-  checkClick(path, expectedUrl);
-
-  // As for a mouse, only the mouse events and the focus depend on this one
-  const sendsMouseEvents = send(
-    hit,
-    createPointerEvent("pointerdown", spot, { buttons: 1, pressure: 0.5 })
-  );
-  if (
-    sendsMouseEvents &&
-    send(hit, createMouseEvent("mousedown", spot, { buttons: 1, detail: 1 }))
-  ) {
-    focusByClick(path);
-  }
+  checkClick(pathOf(hit), expectedUrl);
+  const pressed = press(spot, 0, detail);
 
   // The page may have moved or replaced something since
   const released = elementAt(spot);
+  release(spot, pressed);
   const releasedPath = released ? pathOf(released) : [];
-  if (released) {
-    send(released, createPointerEvent("pointerup", spot));
-    if (sendsMouseEvents) {
-      send(released, createMouseEvent("mouseup", spot, { detail: 1 }));
-    }
-  }
   const target = pathOf(hit).find((node) => releasedPath.includes(node));
   if (!target?.isConnected || !pathOf(target).includes(clicked)) {
-    return "The page moved, covered or removed that element when the mouse button went down, so there was no click.";
+    return {
+      note: "The page moved, covered or removed that element when the mouse button went down, so there was no click.",
+    };
   }
 
-  const targetPath = pathOf(target);
-  checkClick(targetPath, expectedUrl);
-  const note = describeClick(targetPath);
-  const isDone = withFocusEvents(() =>
-    send(target, createPointerEvent("click", spot, { detail: 1 }))
+  const path = pathOf(target);
+  checkClick(path, expectedUrl);
+  const note = describeClick(path);
+  const isAllowed = withFocusEvents(() =>
+    send(target, createPointerEvent("click", spot, { detail }))
   );
-  return isDone ? note : undefined;
+  return { clicked: target, isAllowed, note: isAllowed ? note : undefined };
+}
+
+/**
+ * Does the second click of a double click, unless the first one made it another click
+ */
+async function clickAgain(
+  spot: Located,
+  expectedUrl: string | undefined,
+  { isAllowed, note }: Click
+): Promise<string | undefined> {
+  const stop = (reason: string) =>
+    [note, `There was only one click: ${reason}`].filter(Boolean).join(" ");
+  const isFollowed = expectedUrl !== undefined && isAllowed;
+  if (!isFollowed) {
+    // Many pages only take the first click into account afterwards
+    await pause();
+  }
+  if (isFollowed) {
+    return stop("that element loads a page, or sends a form.");
+  }
+  if (isLeaving()) {
+    return stop("the first one makes the page go to another one.");
+  }
+  const hit = elementAt(spot);
+  if (!hit || !pathOf(hit).includes(spot.clicked)) {
+    return stop("the first one moved, covered or removed that element.");
+  }
+  let second: Click;
+  try {
+    checkUsable(hit);
+    second = clickAt({ ...spot, hit }, expectedUrl, 2);
+  } catch (error) {
+    return stop((error as Error).message);
+  }
+  if (second.clicked?.isConnected) {
+    send(second.clicked, createMouseEvent("dblclick", spot, { detail: 2 }));
+  }
+  return second.note;
+}
+
+// "contextmenu" comes with the press on Linux and macOS, with the release on Windows
+function rightClickAt(spot: Spot): string | undefined {
+  const { hit, clicked } = spot;
+  const pressed = press(spot, 2, 1);
+  const isMenuFree =
+    hit.isConnected &&
+    send(
+      hit,
+      createPointerEvent("contextmenu", spot, {
+        button: 2,
+        buttons: 2,
+        detail: 1,
+        pressure: 0.5,
+      })
+    );
+  const released = release(spot, pressed);
+  if (released && pathOf(released).includes(clicked)) {
+    send(
+      released,
+      createPointerEvent("auxclick", spot, { button: 2, detail: 1 })
+    );
+  }
+  return isMenuFree
+    ? "The page does not seem to have a menu of its own there. Firefox's own menu does not open for this click."
+    : undefined;
 }
 
 function describeClick(path: Element[]): string | undefined {
@@ -268,102 +211,6 @@ function describeClick(path: Element[]): string | undefined {
   }
   const button = getSubmitButton(path);
   return button?.form ? describeInvalidField(button.form, button) : undefined;
-}
-
-// Menus may open and close on these
-function movePointer(spot: Spot): Spot {
-  const { hit } = spot;
-  const previous = hovered?.deref();
-  const left = previous?.isConnected && previous !== hit ? previous : null;
-  hovered = new WeakRef(hit);
-  const path = pathOf(hit);
-  const leftPath = left ? pathOf(left) : [];
-  const isEntered = previous !== hit;
-
-  for (const [prefix, create] of [
-    ["pointer", createPointerEvent],
-    ["mouse", createMouseEvent],
-  ] as const) {
-    const base = prefix === "pointer" ? { button: -1 } : {};
-    const own = { bubbles: false, cancelable: false, composed: false };
-    if (left) {
-      const init = { ...base, relatedTarget: hit };
-      send(left, create(`${prefix}out`, spot, init));
-      for (const node of leftPath.filter((node) => !path.includes(node))) {
-        send(node, create(`${prefix}leave`, spot, { ...init, ...own }));
-      }
-    }
-    if (isEntered) {
-      const init = { ...base, relatedTarget: left };
-      send(hit, create(`${prefix}over`, spot, init));
-      for (const node of path
-        .filter((node) => !leftPath.includes(node))
-        .reverse()) {
-        send(node, create(`${prefix}enter`, spot, { ...init, ...own }));
-      }
-    }
-    send(hit, create(`${prefix}move`, spot, base));
-  }
-  return spot;
-}
-
-const createMouseEvent = (
-  type: string,
-  point: Point,
-  init: MouseEventInit = {}
-): MouseEvent => new MouseEvent(type, createMouseInit(point, init));
-
-const createPointerEvent = (
-  type: string,
-  point: Point,
-  init: PointerEventInit = {}
-): PointerEvent =>
-  new PointerEvent(type, {
-    pointerId: 0,
-    pointerType: "mouse",
-    isPrimary: true,
-    ...createMouseInit(point, init),
-  });
-
-function createMouseInit<T extends MouseEventInit>({ x, y }: Point, init: T) {
-  // Where the page is on the screen, which only Firefox tells
-  const { mozInnerScreenX = 0, mozInnerScreenY = 0 } = window as {
-    mozInnerScreenX?: number;
-    mozInnerScreenY?: number;
-  };
-  return {
-    bubbles: true,
-    cancelable: true,
-    composed: true,
-    view: window,
-    clientX: x,
-    clientY: y,
-    screenX: Math.round(mozInnerScreenX + x),
-    screenY: Math.round(mozInnerScreenY + y),
-    ...init,
-  };
-}
-
-// The innermost element that takes the focus gets it. Without one, the focused element loses it.
-function focusByClick(path: Element[]): void {
-  withFocusEvents(() => {
-    const before = focusedElement();
-    for (const node of path) {
-      // Its field gets the focus with the click
-      if (tagOf(node) === "label") {
-        return;
-      }
-      (node as HTMLElement).focus?.({ preventScroll: true });
-      const focused = focusedElement();
-      if (focused === node || focused !== before) {
-        return;
-      }
-      if (node.shadowRoot?.delegatesFocus && node.shadowRoot.activeElement) {
-        return;
-      }
-    }
-    (before as HTMLElement | null)?.blur?.();
-  });
 }
 
 /**

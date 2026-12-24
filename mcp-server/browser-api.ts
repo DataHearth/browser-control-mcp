@@ -1,7 +1,9 @@
 import WebSocket from "ws";
 import type {
   ActionDoneExtensionMessage,
+  CheckUploadServerMessage,
   ClickElementServerMessage,
+  DragElementServerMessage,
   ExtensionMessage,
   BrowserTab,
   BrowserHistoryItem,
@@ -9,6 +11,7 @@ import type {
   TabContentExtensionMessage,
   ServerMessageRequest,
   ExtensionError,
+  HoverElementServerMessage,
   ScreenshotExtensionMessage,
   NavigateTabServerMessage,
   OpenTabServerMessage,
@@ -22,6 +25,8 @@ import type {
   SelectOptionsServerMessage,
   TabNavigatedExtensionMessage,
   TypeTextServerMessage,
+  UploadedFile,
+  UploadFilesServerMessage,
   WindowResizedExtensionMessage,
 } from "@browser-control-mcp/common";
 import * as crypto from "crypto";
@@ -80,9 +85,12 @@ interface ExtensionRequestResolver<T extends ExtensionMessage["resource"]> {
 
 type ActionServerMessage =
   | ClickElementServerMessage
+  | HoverElementServerMessage
+  | DragElementServerMessage
   | TypeTextServerMessage
   | SelectOptionsServerMessage
-  | PressKeyServerMessage;
+  | PressKeyServerMessage
+  | UploadFilesServerMessage;
 
 export class BrowserAPI {
   private peer: ExtensionPeer | null = null;
@@ -402,6 +410,38 @@ export class BrowserAPI {
     return await this.waitForResponse(
       correlationId,
       "action-done",
+      ACTION_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  /**
+   * Gives files to a page. They are only read once the extension accepted the tool, the tab and
+   * the element, since the errors of the reading tell which files exist. Their content only
+   * leaves once it accepted the files too.
+   */
+  async uploadFiles(
+    target: Pick<UploadFilesServerMessage, "tabId" | "ref">,
+    readFiles: () => Promise<UploadedFile[]>
+  ): Promise<ActionDoneExtensionMessage> {
+    await this.checkUpload({ ...target, files: [] });
+    const files = await readFiles();
+    await this.checkUpload({
+      ...target,
+      files: files.map(({ data, ...info }) => info),
+    });
+    return this.performAction({ cmd: "upload-files", ...target, files });
+  }
+
+  private async checkUpload(
+    request: Omit<CheckUploadServerMessage, "cmd">
+  ): Promise<void> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "check-upload",
+      ...request,
+    });
+    await this.waitForResponse(
+      correlationId,
+      "upload-checked",
       ACTION_RESPONSE_TIMEOUT_MS
     );
   }

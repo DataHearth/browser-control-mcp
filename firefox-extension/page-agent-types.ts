@@ -27,11 +27,36 @@ export interface PageSnapshot {
 
 export interface ElementOptions {
   expectedOrigin: string;
-  // Required by the agent for click, typeText, selectOptions and describeElement
+  // Required by the agent for typeText, selectOptions and describeElement
   ref?: string;
 }
 
+// An element, or whatever is at a point: in CSS pixels from the top left corner of the visible
+// part of the page
+export type MouseTarget = { ref: string } | { x: number; y: number };
+
+export type MouseButton = "left" | "right";
+
+export interface KeyPress {
+  // A named key, or one printable character
+  key: string;
+  modifiers: ("ctrl" | "shift" | "alt" | "meta")[];
+  // From 1 to 100
+  repeat: number;
+}
+
+export interface UploadedFile {
+  // Without its folder
+  name: string;
+  type: string;
+  lastModified: number;
+  // In base64
+  data: string;
+}
+
 export interface TargetInfo {
+  // The element found, for expectedRef
+  ref: string;
   // Its line as in the tree, without indentation
   element: string;
   // What activating it would load. Missing for a button without a form, "javascript:" and a
@@ -48,19 +73,6 @@ export interface ActionResult {
   note?: string;
 }
 
-export type PageKey =
-  | "Enter"
-  | "Escape"
-  | "Space"
-  | "ArrowUp"
-  | "ArrowDown"
-  | "ArrowLeft"
-  | "ArrowRight"
-  | "Home"
-  | "End"
-  | "PageUp"
-  | "PageDown";
-
 // Of the page, or of the container that was scrolled, then with its line
 export interface ScrollResult {
   scrollX: number;
@@ -75,15 +87,38 @@ export type PageAgentResult<T> =
   | { ok: true; value: T }
   | { ok: false; error: string };
 
+// executeScript waits for the promises, which give the page's own timers a turn between two
+// events. In a tab in the background, Firefox makes each of these waits last a second: a drag
+// has four.
 export interface PageAgent {
   readPage(options: ReadPageOptions): PageAgentResult<PageSnapshot>;
   // For a click, or for that key
   inspectTarget(
-    options: ElementOptions & { key?: PageKey }
+    options: { expectedOrigin: string } & (
+      | { target: MouseTarget; button: MouseButton }
+      | { ref?: string; press: KeyPress }
+    )
   ): PageAgentResult<TargetInfo>;
-  click(
-    options: ElementOptions & { expectedTargetUrl?: string }
-  ): PageAgentResult<ActionResult>;
+  // expectedRef and expectedTargetUrl come from inspectTarget()
+  click(options: {
+    expectedOrigin: string;
+    target: MouseTarget;
+    button: MouseButton;
+    // 2 for the left button only
+    count: 1 | 2;
+    expectedRef: string;
+    expectedTargetUrl?: string;
+  }): Promise<PageAgentResult<ActionResult>>;
+  hover(options: {
+    expectedOrigin: string;
+    target: MouseTarget;
+  }): PageAgentResult<ActionResult>;
+  // The result describes the source
+  drag(options: {
+    expectedOrigin: string;
+    from: MouseTarget;
+    to: MouseTarget;
+  }): Promise<PageAgentResult<ActionResult>>;
   typeText(
     options: ElementOptions & {
       text: string;
@@ -97,9 +132,26 @@ export interface PageAgent {
       allowSecretFields: boolean;
     }
   ): PageAgentResult<ActionResult>;
+  // The result describes the element that got the key, or the one that Tab or an arrow gave the
+  // focus to
   pressKey(
-    options: ElementOptions & { key: PageKey; expectedTargetUrl?: string }
-  ): PageAgentResult<ActionResult>;
+    options: ElementOptions & {
+      press: KeyPress;
+      allowSecretFields: boolean;
+      expectedTargetUrl?: string;
+    }
+  ): Promise<PageAgentResult<ActionResult>>;
+  // Whether the element takes these files, before their content is sent. Without any effect.
+  checkUpload(options: {
+    expectedOrigin: string;
+    ref: string;
+    files: Omit<UploadedFile, "data">[];
+  }): PageAgentResult<TargetInfo>;
+  upload(options: {
+    expectedOrigin: string;
+    ref: string;
+    files: UploadedFile[];
+  }): Promise<PageAgentResult<ActionResult>>;
   // Without any effect. An error when the element is no longer in the page.
   describeElement(
     options: ElementOptions

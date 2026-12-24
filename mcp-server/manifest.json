@@ -22,7 +22,7 @@
     "entry_point": "dist/server.js",
     "mcp_config": {
       "command": "node",
-      "args": ["${__dirname}/dist/server.js"],
+      "args": ["${__dirname}/dist/server.js", "${user_config.upload_folders}"],
       "env": {
         "EXTENSION_SECRET": "${user_config.extension_secret}",
         "EXTENSION_PORT": "${user_config.port}"
@@ -42,6 +42,14 @@
       "title": "Extension Port",
       "description": "Leave empty to use the first free port from 8089 to 8098, which the Firefox extension finds on its own. Any other port must be added on the extension settings page.",
       "default": "",
+      "required": false
+    },
+    "upload_folders": {
+      "type": "directory",
+      "title": "Folders of files to upload",
+      "description": "The assistant may send the files of these folders to websites, once you turn on \"Upload Page Files\" in the Firefox extension. Hidden files are left out. Leave empty to send no file.",
+      "multiple": true,
+      "default": [],
       "required": false
     }
   },
@@ -64,7 +72,15 @@
     },
     {
       "name": "click-page-element",
-      "description": "Click a link, a button or another element of a webpage, in a tab opened by this server (off by default, requires user consent)"
+      "description": "Click, double-click or right-click a link, a button or another element of a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "hover-page-element",
+      "description": "Move the pointer over an element of a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "drag-page-element",
+      "description": "Drag an element of a webpage and drop it on another one, in a tab opened by this server (off by default, requires user consent)"
     },
     {
       "name": "type-in-page-element",
@@ -76,7 +92,11 @@
     },
     {
       "name": "press-page-key",
-      "description": "Press a key in a webpage, in a tab opened by this server (off by default, requires user consent)"
+      "description": "Press a key or a shortcut in a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "upload-page-files",
+      "description": "Give files of the folders you chose to a webpage, in a tab opened by this server (off by default, requires user consent)"
     },
     {
       "name": "scroll-page",

@@ -14,16 +14,36 @@ type Answer = object | null | undefined | Promise<object>;
 
 const TOOLS = [
   "click-page-element",
+  "hover-page-element",
+  "drag-page-element",
   "type-in-page-element",
   "select-page-options",
   "press-page-key",
+  "upload-page-files",
   "scroll-page",
 ];
 const ENABLED = Object.fromEntries(
   TOOLS.map((tool) => [`toolEnabled:${tool}`, true])
 );
 
-const click = { cmd: "click-element", tabId: TAB_ID, ref: "a-1" } as const;
+const click = {
+  cmd: "click-element",
+  tabId: TAB_ID,
+  target: { ref: "a-1" },
+  button: "left",
+  count: 1,
+} as const;
+const hover = {
+  cmd: "hover-element",
+  tabId: TAB_ID,
+  target: { x: 5, y: 6 },
+} as const;
+const drag = {
+  cmd: "drag-element",
+  tabId: TAB_ID,
+  from: { ref: "a-1" },
+  to: { x: 5, y: 6 },
+} as const;
 const type = {
   cmd: "type-text",
   tabId: TAB_ID,
@@ -37,11 +57,38 @@ const select = {
   ref: "a-1",
   options: ["One"],
 } satisfies ServerMessage;
-const press = { cmd: "press-key", tabId: TAB_ID, key: "Enter" } as const;
+const press = {
+  cmd: "press-key" as const,
+  tabId: TAB_ID,
+  key: "Enter",
+  modifiers: ["shift"],
+  repeat: 2,
+} satisfies ServerMessage;
 const scroll = { cmd: "scroll-page", tabId: TAB_ID } as const;
-const REQUESTS = [click, type, select, press, scroll].map(
-  (request): [string, ServerMessage] => [request.cmd, request]
-);
+const FILE = { name: "a.txt", type: "text/plain", lastModified: 5 };
+const upload = {
+  cmd: "upload-files" as const,
+  tabId: TAB_ID,
+  ref: "a-1",
+  files: [{ ...FILE, data: "My text" }],
+} satisfies ServerMessage;
+const checkUpload = {
+  cmd: "check-upload" as const,
+  tabId: TAB_ID,
+  ref: "a-1",
+  files: [FILE],
+} satisfies ServerMessage;
+const REQUESTS = [
+  click,
+  hover,
+  drag,
+  type,
+  select,
+  press,
+  upload,
+  scroll,
+  checkUpload,
+].map((request): [string, ServerMessage] => [request.cmd, request]);
 
 let listeners: Record<"onCreated" | "onUpdated" | "onRemoved", Set<Listener>>;
 let openTabs: Map<number, Record<string, any>>;
@@ -129,11 +176,15 @@ beforeEach(() => {
   });
   permissions.contains.mockReset().mockResolvedValue(true);
   agent = {
-    inspectTarget: jest.fn((_) => ok({ element: 'button "Buy"' })),
+    inspectTarget: jest.fn((_) => ok({ ref: "b-2", element: 'button "Buy"' })),
     click: jest.fn((_) => ok({ element: 'button "Bought"' })),
+    hover: jest.fn((_) => ok({ element: "menuitem" })),
+    drag: jest.fn((_) => ok({ element: "listitem" })),
     typeText: jest.fn((_) => ok({ element: "textbox", note: "A note" })),
     selectOptions: jest.fn((_) => ok({ element: "listbox" })),
     pressKey: jest.fn((_) => ok({ element: "button" })),
+    checkUpload: jest.fn((_) => ok({ ref: "a-1", element: "file" })),
+    upload: jest.fn((_) => ok({ element: "file filled" })),
     describeElement: jest.fn((_) => ({ ok: false, error: "Stale" })),
     scroll: jest.fn((_) =>
       ok({ scrollX: 0, scrollY: 5, maxScrollX: 0, maxScrollY: 9 })
@@ -205,9 +256,12 @@ describe.each(REQUESTS)("%s", (_cmd, request) => {
     for (const [options] of calls) {
       expect(options.expectedOrigin).toBe("https://example.com:8443");
     }
-    const [entry] = await getAuditLog();
-    expect(entry).toMatchObject({ command: request.cmd, url: URL_OF_PAGE });
-    expect(JSON.stringify(entry)).not.toContain("My text");
+    const log = await getAuditLog();
+    expect(log).toHaveLength(request.cmd === "check-upload" ? 0 : 1);
+    if (log.length > 0) {
+      expect(log[0]).toMatchObject({ command: request.cmd, url: URL_OF_PAGE });
+      expect(JSON.stringify(log)).not.toMatch(/My text|a\.txt/);
+    }
     expectNothingLeft();
   });
 
@@ -227,10 +281,18 @@ describe.each(REQUESTS)("%s", (_cmd, request) => {
     // ACTION_RESPONSE_TIMEOUT_MS of the server is 25000
     expect(await end).toBeLessThan(24000);
     // These need two answers of the page before they act, or one to scroll
-    if (["click-element", "press-key", "scroll-page"].includes(request.cmd)) {
+    if (
+      [
+        "click-element",
+        "press-key",
+        "check-upload",
+        "upload-files",
+        "scroll-page",
+      ].includes(request.cmd)
+    ) {
       expect(await end).toBe(10000);
       await expect(answer).rejects.toThrow(/nothing was done/);
-      for (const method of ["click", "pressKey", "scroll"]) {
+      for (const method of ["click", "pressKey", "upload", "scroll"]) {
         expect(agent[method]).not.toHaveBeenCalled();
       }
     }
@@ -261,7 +323,9 @@ describe.each(REQUESTS)("%s", (_cmd, request) => {
 
 describe("the target of an activation", () => {
   const target = (targetUrl: string) =>
-    agent.inspectTarget.mockReturnValue(ok({ element: "link", targetUrl }));
+    agent.inspectTarget.mockReturnValue(
+      ok({ ref: "b-2", element: "link", targetUrl })
+    );
 
   it.each([
     ["http://example.com/", /only https/],
@@ -272,30 +336,56 @@ describe("the target of an activation", () => {
   ])("must not be %s", async (url, error) => {
     setStorage({ ...ENABLED, domainDenyList: ["denied.com"] });
     target(url);
-    for (const request of [click, press]) {
+    for (const request of [
+      click,
+      { ...click, target: { x: 5, y: 6 } },
+      { ...click, count: 2 } as const,
+      press,
+    ]) {
       await expect(send(request)).rejects.toThrow(error);
     }
+    expect(agent.inspectTarget).toHaveBeenCalledTimes(4);
     expect(agent.click).not.toHaveBeenCalled();
     expect(agent.pressKey).not.toHaveBeenCalled();
   });
 
-  it("is given to the agent, which refuses another one", async () => {
+  it("is given to the agent, with the element that was checked", async () => {
     target("https://example.com/next");
-    await sendAndWait(click);
+    const expected = {
+      expectedOrigin: "https://example.com:8443",
+      expectedTargetUrl: "https://example.com/next",
+    };
+    for (const { target, button, count } of [
+      click,
+      { target: { x: 5, y: 6 }, button: "left", count: 2 },
+      { target: { x: 5, y: 6 }, button: "right", count: 1 },
+    ] as const) {
+      await sendAndWait({ ...click, target, button, count });
+      expect(agent.inspectTarget).toHaveBeenLastCalledWith({
+        expectedOrigin: expected.expectedOrigin,
+        target,
+        button,
+      });
+      expect(agent.click).toHaveBeenLastCalledWith({
+        ...expected,
+        target,
+        button,
+        count,
+        expectedRef: "b-2",
+      });
+    }
+
     await sendAndWait({ ...press, ref: "a-2" });
-    const expectedTargetUrl = "https://example.com/next";
-    expect(agent.click.mock.calls[0][0]).toMatchObject({
-      ref: "a-1",
-      expectedTargetUrl,
-    });
-    expect(agent.inspectTarget.mock.calls[1][0]).toMatchObject({
+    const options = {
+      expectedOrigin: expected.expectedOrigin,
       ref: "a-2",
-      key: "Enter",
-    });
-    expect(agent.pressKey.mock.calls[0][0]).toMatchObject({
-      ref: "a-2",
-      key: "Enter",
-      expectedTargetUrl,
+      press: { key: "Enter", modifiers: ["shift"], repeat: 2 },
+    };
+    expect(agent.inspectTarget).toHaveBeenLastCalledWith(options);
+    expect(agent.pressKey).toHaveBeenLastCalledWith({
+      ...options,
+      allowSecretFields: false,
+      expectedTargetUrl: expected.expectedTargetUrl,
     });
   });
 
@@ -559,6 +649,64 @@ describe("tabs opened during an action", () => {
   });
 });
 
+describe("the pointer", () => {
+  it("goes where the server says", async () => {
+    expect(await sendAndWait(hover)).toMatchObject({ element: "menuitem" });
+    expect(agent.hover).toHaveBeenCalledWith({
+      expectedOrigin: "https://example.com:8443",
+      target: { x: 5, y: 6 },
+    });
+    expect(await sendAndWait(drag)).toMatchObject({ element: "listitem" });
+    expect(agent.drag).toHaveBeenCalledWith({
+      expectedOrigin: "https://example.com:8443",
+      from: { ref: "a-1" },
+      to: { x: 5, y: 6 },
+    });
+  });
+});
+
+describe("files", () => {
+  const check = {
+    expectedOrigin: "https://example.com:8443",
+    ref: "a-1",
+    files: [FILE],
+  };
+
+  it("are checked without their content nor any effect", async () => {
+    expect(await sendAndWait(checkUpload, 0)).toEqual({
+      resource: "upload-checked",
+      correlationId: "id",
+    });
+    expect(agent.checkUpload).toHaveBeenCalledWith(check);
+    expect(agent.upload).not.toHaveBeenCalled();
+  });
+
+  it("are checked again before their content goes to the page", async () => {
+    expect(await sendAndWait(upload)).toMatchObject({
+      resource: "action-done",
+      element: "file filled",
+    });
+    expect(agent.checkUpload).toHaveBeenCalledWith(check);
+    expect(agent.upload).toHaveBeenCalledWith({
+      ...check,
+      files: upload.files,
+    });
+  });
+
+  it("that the page refuses are in the audit log once", async () => {
+    agent.checkUpload.mockReturnValue({ ok: false, error: "Only images" });
+    await expect(send(checkUpload)).rejects.toThrow("Only images");
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await getAuditLog()).toMatchObject([
+      { toolId: "upload-page-files", url: URL_OF_PAGE },
+    ]);
+    await expect(send(upload)).rejects.toThrow("Only images");
+    for (const [, { code }] of tabs.executeScript.mock.calls) {
+      expect(code ?? "").not.toContain("My text");
+    }
+  });
+});
+
 describe("the secret fields", () => {
   it.each([
     ["https://example.com/", false],
@@ -581,6 +729,10 @@ describe("the secret fields", () => {
       ref: "a-1",
       text: "My text",
       mode: "replace",
+      allowSecretFields,
+    });
+    await sendAndWait(press);
+    expect(agent.pressKey.mock.calls[0][0]).toMatchObject({
       allowSecretFields,
     });
   });
