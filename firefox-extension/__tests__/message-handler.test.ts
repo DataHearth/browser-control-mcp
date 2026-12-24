@@ -624,6 +624,23 @@ describe("MessageHandler", () => {
         });
       });
 
+      it("should keep the size of CSS pixels on a zoomed page", async () => {
+        grantCaptureConsent(123, "https://example.com");
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 123,
+          url: "https://example.com",
+          windowId: 1,
+          active: true,
+        });
+        (browser.tabs.getZoom as jest.Mock).mockResolvedValueOnce(1.5);
+        await messageHandler.handleDecodedMessage({ ...request, scale: 3 });
+        expect(browser.tabs.getZoom).toHaveBeenCalledWith(123);
+        expect(browser.tabs.captureVisibleTab).toHaveBeenCalledWith(
+          1,
+          expect.objectContaining({ scale: 2 })
+        );
+      });
+
       describe("with a region", () => {
         const mockTab = {
           id: 123,

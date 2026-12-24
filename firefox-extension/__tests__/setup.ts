@@ -48,6 +48,7 @@ const mockBrowser = {
     update: jest.fn(),
     group: jest.fn(),
     captureVisibleTab: jest.fn(),
+    getZoom: jest.fn().mockResolvedValue(1),
     goBack: jest.fn(),
     goForward: jest.fn(),
     reload: jest.fn(),

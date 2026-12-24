@@ -371,12 +371,14 @@ export class MessageHandler {
 
     try {
       const rect = region && (await getCaptureRect(tabId, region));
+      // Firefox also enlarges the image with the zoom of the page, whose CSS pixels are larger
+      const zoom = await browser.tabs.getZoom(tabId);
       let dataUrl: string;
       try {
         dataUrl = await browser.tabs.captureVisibleTab(tab.windowId, {
           format,
           quality,
-          scale,
+          scale: scale / zoom,
           rect,
         });
       } catch (error) {
