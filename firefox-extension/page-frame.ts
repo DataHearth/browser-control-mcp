@@ -16,7 +16,7 @@ import {
   getElement,
   isFrame,
 } from "./page-target";
-import { checkShown, lineOf, pathOf } from "./page-tree";
+import { checkShown, lineOf, pathOf, referenceOf } from "./page-tree";
 
 // Those that were asked for: closed shadow roots hide them from any later search
 const knownFrames = new Map<number, WeakRef<Element>>();
@@ -31,6 +31,22 @@ export function findFrame({ ref }: { ref?: string }): FrameInfo | undefined {
   checkShown(element);
   return describeFrame(element, frameId);
 }
+
+/**
+ * Describes the frames that hold a page which the user can see. Most pages have others, of a pixel
+ * or so.
+ */
+export const describeFrames = (
+  elements: Element[]
+): (FrameInfo & { ref: string })[] =>
+  elements.flatMap((element) => {
+    const frameId = browser.runtime.getFrameId(element as HTMLIFrameElement);
+    // Without the border, that every frame has by default
+    const { clientWidth, clientHeight } = element;
+    return frameId >= 0 && clientWidth > 2 && clientHeight > 2
+      ? { ...describeFrame(element, frameId), ref: referenceOf(element) }
+      : [];
+  });
 
 function describeFrame(element: Element, frameId: number): FrameInfo {
   knownFrames.set(frameId, new WeakRef(element));

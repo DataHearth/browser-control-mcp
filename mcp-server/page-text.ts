@@ -1,4 +1,8 @@
-import type { NavigationAction, PageState } from "@browser-control-mcp/common";
+import type {
+  NavigationAction,
+  PageState,
+  SearchedFrame,
+} from "@browser-control-mcp/common";
 
 const MAX_QUOTE_LENGTH = 2000;
 
@@ -42,4 +46,36 @@ export function describeNavigation(
   return hasMoved
     ? `Tab ${tabId} finished loading.`
     : `Tab ${tabId} did not move: the address gave no page to show (such as a download), or the page prevented it.`;
+}
+
+const SKIPPED_FRAMES = {
+  denied: "its domain is in the user defined deny list",
+  "not-granted":
+    "the user did not grant access to its site. Read it with ref to ask for it",
+  unreadable: "it could not be read, or did not answer",
+};
+
+/**
+ * Tells what a search found in each frame, and which ones it skipped
+ */
+export function describeSearchedFrames(
+  frames: SearchedFrame[],
+  unsearchedCount = 0
+): string[] {
+  const nameOf = ({ ref, url }: SearchedFrame) =>
+    `[ref=${ref}]${url === undefined ? "" : ` ${quote(url)}`}`;
+  const lines = frames.map((frame) => {
+    const { elementCount, isTruncated, nextOffset, skipped } = frame;
+    if (skipped) {
+      return `Iframe not searched: ${nameOf(frame)}: ${SKIPPED_FRAMES[skipped]}`;
+    }
+    const isCut = isTruncated || nextOffset !== undefined;
+    return `Matches in the iframe ${nameOf(frame)}: ${elementCount}${isCut ? ". The search is cut there: search it with ref" : ""}`;
+  });
+  return unsearchedCount > 0
+    ? [
+        ...lines,
+        `Other iframes not searched, for lack of time or room: ${unsearchedCount}. Find them with role="iframe", then search each with ref`,
+      ]
+    : lines;
 }

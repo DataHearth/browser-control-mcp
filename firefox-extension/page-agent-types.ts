@@ -26,6 +26,8 @@ export interface PageSnapshot {
     pageWidth: number;
     pageHeight: number;
   };
+  // Those that the user sees, after a search that reached the end of the page
+  frames?: (FrameInfo & { ref: string })[];
 }
 
 export interface ElementOptions {

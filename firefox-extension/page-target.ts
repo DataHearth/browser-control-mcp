@@ -7,6 +7,7 @@
  */
 import type { ActionResult } from "./page-agent-types";
 import {
+  FRAME_TAGS,
   clip,
   collapseSpaces,
   flatChildren,
@@ -25,7 +26,6 @@ import {
 
 const SUBMIT_TYPES = ["image", "submit"];
 const BUTTON_TYPES = ["button", "reset", ...SUBMIT_TYPES];
-const FRAME_TAGS = ["embed", "frame", "iframe", "object"];
 const DISABLEABLE_TAGS = ["button", "input", "select", "textarea"];
 const MAX_AREAS = 10;
 const MAX_NODES_FOR_AREAS = 50;
@@ -40,7 +40,7 @@ export function getElement(ref: string | undefined): Element {
 }
 
 export const isFrame = (element: Element): boolean =>
-  FRAME_TAGS.includes(tagOf(element));
+  FRAME_TAGS.has(tagOf(element));
 
 export const inputOf = (element: Element): HTMLInputElement | null =>
   tagOf(element) === "input" ? (element as HTMLInputElement) : null;

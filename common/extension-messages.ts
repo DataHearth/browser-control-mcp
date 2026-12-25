@@ -115,6 +115,22 @@ export interface PageElementsExtensionMessage extends ExtensionMessageBase {
     pageWidth: number;
     pageHeight: number;
   };
+  // After a search that reached the end of the page
+  frames?: SearchedFrame[];
+  // How many others there was no time or room for
+  unsearchedFrameCount?: number;
+}
+
+// A frame of the page, or of another frame, that a search went through
+export interface SearchedFrame {
+  ref: string;
+  // Written by the page around it when the frame was skipped. Missing on a domain of the deny list
+  url?: string;
+  tree: string;
+  elementCount: number;
+  isTruncated?: boolean;
+  nextOffset?: number;
+  skipped?: "denied" | "not-granted" | "unreadable";
 }
 
 export interface OpenedTab {

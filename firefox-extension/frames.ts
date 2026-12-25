@@ -38,15 +38,17 @@ export async function reachPage(frame: PageFrame): Promise<ReachedPage> {
 /**
  * Checks that the content of a frame may be read, as checkTabAccess() does for a tab
  * @param url The address that the page around it gives for it, when it is known
+ * @param mayAsk Whether to ask the user for the access when it is missing
  */
 export async function checkFrameAccess(
   frame: PageFrame,
-  url?: string
+  url?: string,
+  mayAsk = true
 ): Promise<ReachedPage> {
   // Firefox tells nothing of a frame that the user gave no access to, not even its site
   const declared = getWebOrigin(url);
   if (declared) {
-    await checkSiteAccess(declared);
+    await checkSiteAccess(declared, mayAsk);
   }
   const origin = await executeFunction(frame, pageOrigin, [], true).catch(
     () => undefined
@@ -66,7 +68,7 @@ export async function checkFrameAccess(
       "That frame cannot be read: it is gone, it shows another site than the address that the page gives for it, or its content belongs to no site. If it redirects to another site, load its address in a tab with open-browser-tab and read it there: the user is then asked for the access to that site, which also holds for the frame."
     );
   }
-  await checkSiteAccess(origin);
+  await checkSiteAccess(origin, mayAsk);
   return { ...frame, origin, site: origin };
 }
 

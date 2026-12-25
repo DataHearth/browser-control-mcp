@@ -42,7 +42,7 @@ This is a monorepo with three main components:
 - `firefox-extension/url-policy.ts`: URLs that may be loaded, and host permission patterns
 - `firefox-extension/page-access.ts`: Checks to pass before a page is read
 - `firefox-extension/page-reader.ts`, `page-agent.ts`, `page-tree.ts`: Structure of a page
-- `firefox-extension/agent-calls.ts`, `frames.ts`, `page-frame.ts`: Calls to the agent of a page or of a frame; access to the frames, and what the pages around them hide
+- `firefox-extension/agent-calls.ts`, `frames.ts`, `frame-search.ts`, `page-frame.ts`: Calls to the agent of a page or of a frame; access to the frames, their search, and what the pages around them hide
 - `firefox-extension/page-actions.ts`: Mouse, typing, lists, keys, uploads and scrolling, seen from the background script: checks, then wait for the effect
 - `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
 - `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-selection.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
@@ -108,6 +108,7 @@ Each frame has its own agent, called through `callPageAgent(frame, …)`. A refe
 - Secret fields are only allowed when both the tab and the frame are on loopback hosts
 - `browser.tabs.onUpdated` says nothing of the loads of a frame: `describeAgain()` finds out by calling the agent again, and `hasFrameMoved` tells the server
 - Coordinates are always those of the page of the tab. `findPointed()` follows them through the frames, with the access to each, down to the page that has the element: the action then runs there, as with a reference. A point never scrolls anything
+- A search goes on in the frames that the user sees (`frame-search.ts`), nested ones included, and never opens the permission dialog: it tells which ones it skipped, and why. Its time limit must stay below `PAGE_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`
 
 ### Page actions
 

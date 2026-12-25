@@ -18,7 +18,13 @@ import type {
 import { click, hover, inspectClick } from "./page-click";
 import { drag, locateEnds } from "./page-drag";
 import { selectOptions, typeText } from "./page-fields";
-import { findFrame, findParent, frameAt, placeFrame } from "./page-frame";
+import {
+  describeFrames,
+  findFrame,
+  findParent,
+  frameAt,
+  placeFrame,
+} from "./page-frame";
 import { inspectKey, pressKey } from "./page-keys";
 import { ATTRIBUTE } from "./page-hover";
 import { followPage, locate } from "./page-mouse";
@@ -46,11 +52,12 @@ export { resolveReference };
 const GLOBAL_NAME = "browserControlPageAgent";
 
 function readPage(options: ReadPageOptions): PageSnapshot {
+  const search = createSearch(options);
   const writer = new TreeWriter(
     options.filter,
     options.maxLength,
     options.offset ?? 0,
-    createSearch(options)
+    search
   );
   if (options.ref !== undefined) {
     const element = resolveReference(options.ref);
@@ -71,6 +78,10 @@ function readPage(options: ReadPageOptions): PageSnapshot {
     isTruncated: writer.isTruncated,
     nextOffset: writer.nextOffset,
     elementCount: writer.elementCount,
+    frames:
+      search && writer.nextOffset === undefined
+        ? describeFrames(writer.frames)
+        : undefined,
     viewport: {
       width: innerWidth,
       height: innerHeight,

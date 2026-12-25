@@ -82,6 +82,15 @@ async function checkForUrlPermission(
   }
 }
 
+export class SiteAccessError extends Error {
+  constructor(
+    readonly reason: "denied" | "not-granted",
+    message: string
+  ) {
+    super(message);
+  }
+}
+
 async function askForAccess(url: string): Promise<never> {
   await openPermissionDialog(url);
   throw new Error(
@@ -93,13 +102,23 @@ async function askForAccess(url: string): Promise<never> {
 
 /**
  * Checks that the content of a site may be read, wherever it shows
+ * @param mayAsk Whether to ask the user for the access when it is missing
  */
-export async function checkSiteAccess(url: string): Promise<void> {
+export async function checkSiteAccess(
+  url: string,
+  mayAsk = true
+): Promise<void> {
   if (await isDomainInDenyList(url)) {
-    throw new Error("The domain of that frame is in the deny list");
+    throw new SiteAccessError(
+      "denied",
+      "The domain of that frame is in the deny list"
+    );
   }
   const origins = [getHostPattern(url)];
   if (!(await browser.permissions.contains({ origins }))) {
+    if (!mayAsk) {
+      throw new SiteAccessError("not-granted", "The user did not grant access");
+    }
     await askForAccess(url);
   }
 }

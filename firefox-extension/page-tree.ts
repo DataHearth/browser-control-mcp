@@ -223,6 +223,8 @@ const OPAQUE_TAGS = new Set([
   "video",
 ]);
 
+export const FRAME_TAGS = new Set(["embed", "frame", "iframe", "object"]);
+
 // Inline, but not a part of the sentence around them
 const SEPARATE_TAGS = new Set([...OPAQUE_TAGS, "br", "img", "svg"]);
 
@@ -1128,6 +1130,8 @@ export class TreeWriter {
   // Where the next part starts, when this one was cut by its length
   nextOffset?: number;
   elementCount = 0;
+  // Those that a search goes on with
+  readonly frames: Element[] = [];
 
   private lines: string[] = [];
   private length = 0;
@@ -1207,6 +1211,10 @@ export class TreeWriter {
     const shadowRoot = shadowRootOf(element);
     if (shadowRoot) {
       watchPasswordFields(shadowRoot);
+    }
+
+    if (this.search && FRAME_TAGS.has(tag) && rendering === "rendered") {
+      this.frames.push(element);
     }
 
     const hasPointer = style.cursor === "pointer";

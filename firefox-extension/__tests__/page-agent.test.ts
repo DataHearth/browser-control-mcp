@@ -1,3 +1,4 @@
+import { mockBrowser } from "./setup";
 import type {
   PageAgent,
   PageSnapshot,
@@ -573,6 +574,28 @@ describe("page agent", () => {
 });
 
 describe("search", () => {
+  it("should tell the frames that the user sees, once it is over", () => {
+    const { getFrameId } = mockBrowser.runtime;
+    document.body.innerHTML = `<iframe id="a" src="https://a.test/"></iframe><iframe id="tiny"></iframe><iframe id="off" style="display: none"></iframe><object id="image"></object>`;
+    const boxes = { a: 100, tiny: 1, off: 100, image: 100 };
+    for (const [id, width] of Object.entries(boxes)) {
+      Object.defineProperties(document.getElementById(id), {
+        clientWidth: { value: width },
+        clientHeight: { value: 100 },
+      });
+    }
+    getFrameId.mockImplementation((target) =>
+      (target as Element).id === "image" ? -1 : 5
+    );
+    const wanted = [
+      { frameId: 5, url: "https://a.test/", ref: expect.any(String) },
+    ];
+    expect(read({ text: "x" }).frames).toEqual(wanted);
+    expect(read({ role: "iframe", maxLength: 1 }).frames).toBeUndefined();
+    expect(read().frames).toBeUndefined();
+    getFrameId.mockImplementation(() => 0);
+  });
+
   const search = (options: Partial<ReadPageOptions>) =>
     linesOf(
       `<nav aria-label="Menu"><a href="/needle">Réglages</a><a href="/">Home</a></nav>

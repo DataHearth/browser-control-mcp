@@ -1,4 +1,5 @@
 import type {
+  PageElementsExtensionMessage,
   ReadPageServerMessage,
   SearchPageServerMessage,
 } from "@browser-control-mcp/common";
@@ -9,7 +10,8 @@ import {
   type ReachedPage,
   reachPage,
 } from "./frames";
-import type { PageSnapshot, ReadPageOptions } from "./page-agent-types";
+import { searchFrames } from "./frame-search";
+import type { ReadPageOptions } from "./page-agent-types";
 
 const MAX_TREE_LENGTH = 50_000;
 
@@ -18,7 +20,9 @@ const MAX_TREE_LENGTH = 50_000;
  */
 export async function readPage(
   request: ReadPageServerMessage | SearchPageServerMessage
-): Promise<PageSnapshot & { isFrame: boolean }> {
+): Promise<
+  Omit<PageElementsExtensionMessage, "resource" | "correlationId" | "tabId">
+> {
   const { tabId, filter, ref, offset } = request;
   const page = await reachPage({ tabId, frameId: frameIdOf(ref) });
   await injectPageAgent(page);
@@ -36,11 +40,22 @@ export async function readPage(
     offset,
     maxLength: MAX_TREE_LENGTH,
   };
-  const snapshot = getValue(
+  const { frames, ...snapshot } = getValue(
     target,
     await callPageAgent(target, "readPage", options)
   );
-  return { ...snapshot, isFrame: target.frameId !== 0 };
+  return {
+    ...snapshot,
+    isFrame: target.frameId !== 0,
+    ...(request.cmd === "search-page" &&
+      frames &&
+      (await searchFrames(
+        tabId,
+        frames,
+        request,
+        MAX_TREE_LENGTH - snapshot.tree.length
+      ))),
+  };
 }
 
 // The page in an element, if it is a frame
