@@ -264,17 +264,46 @@ const describeContent = (content: string): string =>
 /**
  * Runs an editing command of the browser. Unlike events made here, its own are trusted, and
  * Firefox sends "beforeinput" for it.
+ * @param inputType What its events must say to the page, when a key would have done more than
+ * the command
  * @returns Whether the page let Firefox do it. Many editors do it themselves, and later.
  */
-export function edit(command: string, value?: string): boolean {
-  let event: Event | undefined;
-  const keepEvent = (beforeInput: Event) => {
-    event = beforeInput;
+export function edit(
+  command: string,
+  value?: string,
+  inputType?: string
+): boolean {
+  let beforeInput: Event | undefined;
+  let input: Event | undefined;
+  const follow = (event: Event) => {
+    if (!event.isTrusted) {
+      return;
+    }
+    if (event.type === "beforeinput") {
+      beforeInput ??= event;
+    } else if (beforeInput?.eventPhase === Event.NONE) {
+      // Before that, it comes from a command that the page runs in its own listener
+      input ??= event;
+    }
+    if (inputType && (event === beforeInput || event === input)) {
+      const { wrappedJSObject: shown = event } = event as {
+        wrappedJSObject?: Event;
+      };
+      Reflect.defineProperty(shown, "inputType", {
+        value: inputType,
+        configurable: true,
+      });
+    }
   };
-  window.addEventListener("beforeinput", keepEvent, true);
+  const types = ["beforeinput", "input"];
+  for (const type of types) {
+    window.addEventListener(type, follow, true);
+  }
   document.execCommand(command, false, value);
-  window.removeEventListener("beforeinput", keepEvent, true);
-  return !event?.defaultPrevented;
+  for (const type of types) {
+    window.removeEventListener(type, follow, true);
+  }
+  return !beforeInput?.defaultPrevented;
 }
 
 function typeInEditor(

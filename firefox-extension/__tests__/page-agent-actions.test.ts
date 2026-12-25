@@ -131,6 +131,18 @@ document.execCommand = jest.fn((command: string) => {
   return true;
 });
 
+// As an event of Firefox itself: what a script sends is never trusted
+function sendTrusted(target: EventTarget, event: Event): boolean {
+  const innerOf = (wrapper: any) =>
+    wrapper[
+      Object.getOwnPropertySymbols(wrapper).find(
+        ({ description }) => description === "impl"
+      ) as symbol
+    ];
+  innerOf(event).isTrusted = true;
+  return innerOf(target)._dispatch(innerOf(event));
+}
+
 const globals = globalThis as unknown as { browserControlPageAgent: PageAgent };
 const agent = () => globals.browserControlPageAgent;
 const expectedOrigin = location.origin;
@@ -1660,7 +1672,8 @@ describe("actions of the page agent", () => {
         jest
           .mocked(document.execCommand)
           .mockImplementationOnce(() =>
-            get("#i").dispatchEvent(
+            sendTrusted(
+              get("#i"),
               new Event("beforeinput", { bubbles: true, cancelable: true })
             )
           );
@@ -1672,6 +1685,79 @@ describe("actions of the page agent", () => {
         place(0, 0);
         const { note: atStart } = valueOf(await press("Backspace"));
         expect(atStart).toMatch(/^Nothing was deleted: the caret is at/);
+      });
+
+      describe("the type of a deletion", () => {
+        let seen: string[];
+        const inputEvent = (type: string, inputType: string) =>
+          new InputEvent(type, { bubbles: true, cancelable: true, inputType });
+        // As Firefox does for a command of the extension
+        const deleteWithEvents = (command: string) => {
+          const inputType =
+            command === "delete"
+              ? "deleteContentBackward"
+              : "deleteContentForward";
+          for (const type of ["beforeinput", "input"]) {
+            sendTrusted(field(), inputEvent(type, inputType));
+          }
+          return true;
+        };
+        const record = (event: Event) => {
+          seen.push(`${event.type} ${(event as InputEvent).inputType}`);
+        };
+
+        beforeEach(() => {
+          seen = [];
+          field().addEventListener("beforeinput", record);
+          field().addEventListener("input", record);
+          field().focus();
+          jest
+            .mocked(document.execCommand)
+            .mockImplementationOnce(deleteWithEvents);
+        });
+
+        // As recorded with real keys in Firefox
+        it.each([
+          ["Backspace", [4, 4], "deleteContentBackward"],
+          ["ctrl+Backspace", [4, 4], "deleteWordBackward"],
+          ["ctrl+Delete", [4, 4], "deleteWordForward"],
+          ["ctrl+Backspace", [0, 4], "deleteContentBackward"],
+          ["ctrl+Delete", [0, 4], "deleteContentForward"],
+        ] as [string, [number, number], string][])(
+          "should be with %s from %j the one of the real key",
+          async (keys, selection, inputType) => {
+            place(...selection);
+            valueOf(await press(keys));
+            expect(seen).toEqual([
+              `beforeinput ${inputType}`,
+              `input ${inputType}`,
+            ]);
+          }
+        );
+
+        it("should not change on the other events of the page", async () => {
+          field().addEventListener(
+            "beforeinput",
+            () => {
+              // A command that the page runs, then an event that it makes
+              sendTrusted(field(), inputEvent("input", "insertText"));
+              field().dispatchEvent(inputEvent("beforeinput", "insertText"));
+            },
+            { once: true }
+          );
+          place(4, 4);
+          valueOf(await press("ctrl+Backspace"));
+          expect(seen).toEqual([
+            "beforeinput deleteWordBackward",
+            "input insertText",
+            "beforeinput insertText",
+            "input deleteWordBackward",
+          ]);
+
+          seen = [];
+          sendTrusted(field(), inputEvent("input", "deleteContentBackward"));
+          expect(seen).toEqual(["input deleteContentBackward"]);
+        });
       });
 
       it.each([

@@ -54,24 +54,32 @@ export function deleteText(
 ): string | undefined {
   const { control } = field;
   const before = contentOf(field);
-  let caret: number | undefined;
-  if (isWord) {
-    if (control && control.selectionStart === null) {
-      return NO_CARET_NOTE;
-    }
-    if (control && control.selectionStart === control.selectionEnd) {
-      caret = control.selectionStart as number;
-      const other = findWord(control.value, caret, isForward);
-      control.setSelectionRange(Math.min(caret, other), Math.max(caret, other));
-    } else if (!control && getSelection()?.isCollapsed) {
-      getSelection()?.modify(
-        "extend",
-        isForward ? "forward" : "backward",
-        "word"
-      );
-    }
+  if (isWord && control?.selectionStart === null) {
+    return NO_CARET_NOTE;
   }
-  const isAllowed = edit(isForward ? "forwardDelete" : "delete");
+  // As in Firefox, a selection goes alone, and the page is not told of a word
+  const findsWord =
+    isWord &&
+    (control
+      ? control.selectionStart === control.selectionEnd
+      : !!getSelection()?.isCollapsed);
+  let caret: number | undefined;
+  if (findsWord && control) {
+    caret = control.selectionStart as number;
+    const other = findWord(control.value, caret, isForward);
+    control.setSelectionRange(Math.min(caret, other), Math.max(caret, other));
+  } else if (findsWord) {
+    getSelection()?.modify(
+      "extend",
+      isForward ? "forward" : "backward",
+      "word"
+    );
+  }
+  const isAllowed = edit(
+    isForward ? "forwardDelete" : "delete",
+    undefined,
+    findsWord ? `deleteWord${isForward ? "Forward" : "Backward"}` : undefined
+  );
   if (contentOf(field) !== before) {
     return undefined;
   }
