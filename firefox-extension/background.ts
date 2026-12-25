@@ -57,7 +57,7 @@ function followSecretChanges(clients: WebsocketClient[]) {
 // Clicking the toolbar button is what makes Firefox grant "activeTab" for that tab, which is
 // the permission screenshot capture runs on. Track the grant so the message handler can tell
 // the server whether a capture will be allowed, and follow the browser in dropping it when the
-// tab navigates or closes. The consent to debugging is given there too: see capture-consent.ts.
+// tab loads a page or closes. The consent to debugging is given there too: see capture-consent.ts.
 function followToolbarButton() {
   browser.browserAction.onClicked.addListener((tab) =>
     handleButtonClick(tab, (tabId) =>
@@ -66,10 +66,8 @@ function followToolbarButton() {
   );
 
   browser.tabs.onUpdated.addListener(
-    (tabId, { url }) => {
-      if (url !== undefined) {
-        followConsentNavigation(tabId, url);
-      }
+    (tabId, change) => {
+      followConsentNavigation(tabId, change);
       void restoreButton(tabId);
     },
     { properties: ["url", "status"] }

@@ -909,7 +909,7 @@ mcpServer.tool(
     Capture a screenshot of the visible area of a browser tab, by tab ID.
     The user must authorize each tab by clicking the extension's toolbar button while that tab is open.
     If the tab is not authorized, this tool returns an error explaining what to ask the user to do; relay that
-    request to the user and retry afterwards. Authorization ends when the tab navigates or closes.
+    request to the user and retry afterwards. Authorization ends when the tab loads a page or closes.
     Capturing brings the tab to the foreground momentarily.
     Use region to capture only a part of what is visible.
   `,

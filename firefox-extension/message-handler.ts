@@ -400,7 +400,7 @@ export class MessageHandler {
           tab.title ?? tab.url
         }"). The extension's toolbar button is now marked with a "!" badge on that tab. ` +
           `Ask the user to click the Browser Control MCP button in the Firefox toolbar while that tab is open, then try again. ` +
-          `The authorization covers only that tab, and ends when the tab navigates or closes.`
+          `The authorization covers only that tab, and ends when the tab loads a page or closes.`
       );
     }
 
@@ -429,7 +429,8 @@ export class MessageHandler {
         });
       } catch (error) {
         // The browser is the real enforcer of the activeTab grant, so it can still refuse
-        // even when the tracked consent looks valid.
+        // even when the tracked consent looks valid. The next click must then grant it again.
+        await markTabAsAwaitingConsent(tab, "screenshot");
         throw new Error(
           `Firefox refused to capture tab ${tabId}: ${
             error instanceof Error ? error.message : String(error)

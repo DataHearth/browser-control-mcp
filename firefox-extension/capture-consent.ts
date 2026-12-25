@@ -1,13 +1,15 @@
 /**
  * What the user allows on a tab with the toolbar button: screenshots, and debugging (its console
  * and its network requests). The two are separate: a click gives what was asked for on that tab,
- * and a screenshot when nothing was.
+ * and a screenshot when nothing was. The button shows it for as long as it holds, and another click
+ * withdraws it.
  *
  * Screenshots go through browser.tabs.captureVisibleTab(), which Firefox gates on either
  * the <all_urls> host permission or "activeTab". This extension deliberately uses activeTab:
  * the browser grants it only for the tab the user clicked the toolbar button on, and revokes
- * it as soon as that tab navigates or closes. Consent is therefore enforced by the browser,
- * per tab, rather than by a broad host permission.
+ * it as soon as that tab loads another page or closes. Consent is therefore enforced by the
+ * browser, per tab, rather than by a broad host permission. Only the click that withdraws it is
+ * enforced here: Firefox takes it for another grant.
  *
  * There is no API to ask whether an activeTab grant is still held, so this module mirrors its
  * lifetime: consentByTabId is a prediction of what the browser will allow, used to fail fast
@@ -25,13 +27,13 @@ const CAPTURE_BADGE_TEXT = "●";
 const CONSENT_BADGE_COLOR = "#2b8a3e";
 const REQUEST_BADGE_COLOR = "#e8590c";
 const CAPTURE_BADGE_COLOR = "#c92a2a";
-const CONSENT_BADGE_TIMEOUT_MS = 2500;
 
 interface CaptureConsent {
-  // URL at the time of the grant. activeTab does not survive navigation, so a change here
-  // means the grant is gone even if we never saw the tabs.onUpdated event.
+  // URL of the document that it covers. activeTab does not survive a load, so another one means
+  // that the grant is gone even if we never saw the tabs.onUpdated event.
   url?: string;
-  grantedAt: number;
+  // Whether the tab started to load something since, which gave no page yet
+  hasStartedLoad: boolean;
 }
 
 export type ConsentUse = "screenshot" | "debugging";
@@ -47,9 +49,10 @@ const debuggedOriginByTabId = new Map<number, string>();
 const awaitedByTabId = new Map<number, AwaitedConsent>();
 // What the captures under way read, as the title of the button says it
 const capturedByTabId = new Map<number, string>();
+const markedTabIds = new Set<number>();
 
 export function grantCaptureConsent(tabId: number, url?: string): void {
-  consentByTabId.set(tabId, { url, grantedAt: Date.now() });
+  consentByTabId.set(tabId, { url, hasStartedLoad: false });
 }
 
 export function revokeCaptureConsent(tabId: number): void {
@@ -113,7 +116,7 @@ export async function markTabAsCaptured(
 /**
  * Follows a click on the toolbar button
  * @param stopCaptures Ends the captures of the tab: what the click does when some are under way
- * and nothing is awaited
+ * and nothing is awaited. Without any, it withdraws what an earlier click allowed.
  */
 export async function handleButtonClick(
   { id: tabId, url }: browser.tabs.Tab,
@@ -130,6 +133,15 @@ export async function handleButtonClick(
     await stopCaptures(tabId);
     return;
   }
+  if (
+    !uses &&
+    (hasCaptureConsent(tabId, url) || debuggedOriginByTabId.has(tabId))
+  ) {
+    revokeCaptureConsent(tabId);
+    revokeDebuggingConsent(tabId);
+    await showButton(tabId);
+    return;
+  }
   if (!uses || uses.has("screenshot")) {
     grantCaptureConsent(tabId, url);
   }
@@ -137,18 +149,32 @@ export async function handleButtonClick(
     debuggedOriginByTabId.set(tabId, origin);
   }
   await showButton(tabId);
-  await setBadge(tabId, CONSENT_BADGE_TEXT, CONSENT_BADGE_COLOR);
-  setTimeout(() => {
-    void showButton(tabId);
-  }, CONSENT_BADGE_TIMEOUT_MS);
 }
 
 /**
- * Drops what a navigation ends: the screenshots always, as Firefox does, the rest when the tab goes
- * to another site
+ * Drops what a navigation ends: the screenshots with the document, as Firefox does, the rest when
+ * the tab goes to another site
  */
-export function followConsentNavigation(tabId: number, url: string): void {
-  revokeCaptureConsent(tabId);
+export function followConsentNavigation(
+  tabId: number,
+  { url, status }: { url?: string; status?: string }
+): void {
+  const consent = consentByTabId.get(tabId);
+  if (url === undefined) {
+    if (consent && status === "loading") {
+      consent.hasStartedLoad = true;
+    }
+    return;
+  }
+  // The URL of another page comes with "loading". That of a move within the document
+  // (history.pushState(), a fragment) comes with "complete", as does that of an error page, but
+  // the latter after a "loading" and a "complete" without one. A download gives these two alone:
+  // the next move then ends the consent too, for want of a difference.
+  if (consent && status === "complete" && !consent.hasStartedLoad) {
+    consent.url = url;
+  } else {
+    revokeCaptureConsent(tabId);
+  }
   const origin = getWebOrigin(url);
   if (debuggedOriginByTabId.get(tabId) !== origin) {
     revokeDebuggingConsent(tabId);
@@ -163,40 +189,72 @@ export function forgetConsents(tabId: number): void {
   revokeDebuggingConsent(tabId);
   awaitedByTabId.delete(tabId);
   capturedByTabId.delete(tabId);
+  markedTabIds.delete(tabId);
 }
 
 /**
- * Shows the state of a tab again: Firefox resets the button of a tab that loads a page
+ * Shows the state of a tab again after a navigation: it may have ended a consent, and Firefox
+ * resets the button of a tab that loads a page
  */
 export async function restoreButton(tabId: number): Promise<void> {
-  if (awaitedByTabId.has(tabId) || capturedByTabId.has(tabId)) {
+  if (markedTabIds.has(tabId)) {
     await showButton(tabId);
   }
 }
 
-async function showButton(tabId: number): Promise<void> {
+const SCREENSHOT_SCOPE = "take screenshots of this tab, until it loads a page";
+const DEBUGGING_SCOPE =
+  "read the console messages and the network requests of this tab, until it goes to another site";
+
+const describeUses = (screenshot: boolean, debugging: boolean): string =>
+  [screenshot && SCREENSHOT_SCOPE, debugging && DEBUGGING_SCOPE]
+    .filter(Boolean)
+    .join(", and to ");
+
+function getButton(tabId: number): {
+  badge: string;
+  color: string;
+  title?: string;
+} {
   const awaited = awaitedByTabId.get(tabId)?.uses;
-  const captured = capturedByTabId.get(tabId);
-  const title = awaited
-    ? `allow the assistant to ${[
-        awaited.has("screenshot") ? "take a screenshot of this tab" : "",
-        awaited.has("debugging")
-          ? "read the console messages and the network requests of this tab, until it goes to another site"
-          : "",
-      ]
-        .filter(Boolean)
-        .join(", and to ")}`
-    : captured &&
-      `the assistant reads ${captured} of this tab. Click to stop and erase them`;
   if (awaited) {
-    await setBadge(tabId, REQUEST_BADGE_TEXT, REQUEST_BADGE_COLOR);
-  } else {
-    await setBadge(
-      tabId,
-      captured ? CAPTURE_BADGE_TEXT : "",
-      CAPTURE_BADGE_COLOR
+    const uses = describeUses(
+      awaited.has("screenshot"),
+      awaited.has("debugging")
     );
+    return {
+      badge: REQUEST_BADGE_TEXT,
+      color: REQUEST_BADGE_COLOR,
+      title: `allow the assistant to ${uses}`,
+    };
   }
+  const captured = capturedByTabId.get(tabId);
+  if (captured) {
+    return {
+      badge: CAPTURE_BADGE_TEXT,
+      color: CAPTURE_BADGE_COLOR,
+      title: `the assistant reads ${captured} of this tab. Click to stop and erase them`,
+    };
+  }
+  const uses = describeUses(
+    consentByTabId.has(tabId),
+    debuggedOriginByTabId.has(tabId)
+  );
+  return {
+    badge: uses && CONSENT_BADGE_TEXT,
+    color: CONSENT_BADGE_COLOR,
+    title: uses && `you allow the assistant to ${uses}. Click to withdraw this`,
+  };
+}
+
+async function showButton(tabId: number): Promise<void> {
+  const { badge, color, title } = getButton(tabId);
+  if (badge) {
+    markedTabIds.add(tabId);
+  } else {
+    markedTabIds.delete(tabId);
+  }
+  await setBadge(tabId, badge, color);
   await updateButton(() =>
     browser.browserAction.setTitle({
       title: title ? `Browser Control MCP: ${title}` : null,

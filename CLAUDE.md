@@ -136,7 +136,7 @@ The three tools have `enabledByDefault: false` and `debugsPages: true`, which ch
 - Registered content scripts have no tab filter: in the other tabs of the origin, the agent leaves as soon as the background says that its tab is not the one. `handleAgentMessage()` only listens to the main frame of a captured tab, on its origin
 - The listeners of `webRequest` only read. The one with `"blocking"`, needed by `filterResponseData()`, exists only for loopback requests of a loopback page while `read-request-body` is on, and passes every byte on before copying it
 - Firefox grants `webRequest` and `webRequestBlocking` without a dialog: the description of the toggle is the consent, and must say all that is read
-- Consents to a screenshot and to debugging are separate: a click on the button gives what was asked for on that tab, and the button's title must say what it will do
+- Consents to a screenshot and to debugging are separate: a click on the button gives what was asked for on that tab, or stops the captures, or withdraws what was given, in this order. The badge stays as long as the consent, and the button's title must say what holds and what a click will do
 - Check a change to the hook, to the agent or to the filters in a real Firefox: jsdom has neither Xray wrappers nor `webRequest`
 
 ### Settings storage

@@ -48,13 +48,20 @@ describe("a click on the toolbar button", () => {
     }
     const { badge, title } = button();
     expect(badge).toBe("!");
-    expect(/take a screenshot/.test(title)).toBe(expected.screenshot);
+    expect(/take screenshots/.test(title)).toBe(expected.screenshot);
     expect(/read the console/.test(title)).toBe(expected.debugging);
 
     await click();
     expect(consents()).toEqual(expected);
-    expect(button().badge).toBe("✓");
-    await jest.advanceTimersByTimeAsync(3000);
+    const given = button();
+    expect(given.badge).toBe("✓");
+    expect(/take screenshots/.test(given.title)).toBe(expected.screenshot);
+    expect(/read the console/.test(given.title)).toBe(expected.debugging);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(button()).toEqual(given);
+
+    await click();
+    expect(consents()).toEqual({ screenshot: false, debugging: false });
     expect(button()).toEqual({ badge: "", title: null });
   });
 
@@ -72,8 +79,9 @@ describe("a click on the toolbar button", () => {
     await click();
     expect(stopCaptures).not.toHaveBeenCalled();
     expect(consents().screenshot).toBe(true);
-    await jest.advanceTimersByTimeAsync(3000);
     expect(button().badge).toBe("●");
+    await markTabAsCaptured(7, undefined);
+    expect(button().badge).toBe("✓");
   });
 
   it("does not give a site what was asked for another", async () => {
@@ -100,14 +108,14 @@ describe("the consent to debugging", () => {
   });
 
   it("survives a page of the same site, unlike that to a screenshot", () => {
-    followConsentNavigation(7, `${ORIGIN}/b`);
+    followConsentNavigation(7, { status: "loading", url: `${ORIGIN}/b` });
     expect(hasDebuggingConsent(7, ORIGIN)).toBe(true);
     expect(hasCaptureConsent(7)).toBe(false);
   });
 
   it("ends on another site", () => {
-    followConsentNavigation(7, "https://other.test/");
-    followConsentNavigation(7, `${ORIGIN}/a`);
+    followConsentNavigation(7, { url: "https://other.test/" });
+    followConsentNavigation(7, { url: `${ORIGIN}/a` });
     expect(hasDebuggingConsent(7, ORIGIN)).toBe(false);
   });
 
@@ -117,12 +125,48 @@ describe("the consent to debugging", () => {
   });
 });
 
+describe("the consent to screenshots", () => {
+  const url = `${ORIGIN}/a?view=2`;
+  beforeEach(click);
+
+  it("follows the address of a page that does not load", async () => {
+    followConsentNavigation(7, { status: "complete", url });
+    await restoreButton(7);
+    expect(hasCaptureConsent(7, url)).toBe(true);
+    expect(button().badge).toBe("✓");
+  });
+
+  it.each([
+    ["another page", [{ status: "loading", url }]],
+    ["a reload", [{ status: "loading", url: tab.url }]],
+    [
+      "an error page",
+      [
+        { status: "loading" },
+        { status: "complete" },
+        { status: "complete", url },
+      ],
+    ],
+  ])("ends with %s, and the button shows it", async (_name, changes) => {
+    changes.forEach((change) => followConsentNavigation(7, change));
+    await restoreButton(7);
+    expect(hasCaptureConsent(7)).toBe(false);
+    expect(button()).toEqual({ badge: "", title: null });
+  });
+
+  it("survives an answer without a page, such as a download", () => {
+    followConsentNavigation(7, { status: "loading" });
+    followConsentNavigation(7, { status: "complete" });
+    expect(hasCaptureConsent(7, tab.url)).toBe(true);
+  });
+});
+
 it("shows the state of the button again after a load, which resets it", async () => {
   await restoreButton(7);
   expect(setBadgeText).not.toHaveBeenCalled();
   await markTabAsAwaitingConsent(tab, "debugging");
   setBadgeText.mockClear();
-  followConsentNavigation(7, `${ORIGIN}/b`);
+  followConsentNavigation(7, { url: `${ORIGIN}/b` });
   await restoreButton(7);
   expect(button().badge).toBe("!");
 });

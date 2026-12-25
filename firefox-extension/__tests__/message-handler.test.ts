@@ -624,6 +624,26 @@ describe("MessageHandler", () => {
         });
       });
 
+      it("should ask the user again when Firefox refuses all the same", async () => {
+        grantCaptureConsent(123, "https://example.com");
+        (browser.tabs.get as jest.Mock).mockResolvedValue({
+          id: 123,
+          url: "https://example.com",
+          windowId: 1,
+          active: true,
+        });
+        (browser.tabs.captureVisibleTab as jest.Mock).mockRejectedValueOnce(
+          new Error("Missing activeTab permission")
+        );
+        await expect(
+          messageHandler.handleDecodedMessage(request)
+        ).rejects.toThrow(/Firefox refused to capture tab 123/);
+        expect(browser.browserAction.setBadgeText).toHaveBeenLastCalledWith({
+          text: "!",
+          tabId: 123,
+        });
+      });
+
       it("should keep the size of CSS pixels on a zoomed page", async () => {
         grantCaptureConsent(123, "https://example.com");
         (browser.tabs.get as jest.Mock).mockResolvedValue({
