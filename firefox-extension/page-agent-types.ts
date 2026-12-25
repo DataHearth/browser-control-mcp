@@ -120,8 +120,8 @@ export interface PageAgent {
     expectedOrigin: string;
     target: MouseTarget;
     button: MouseButton;
-    // 2 for the left button only
-    count: 1 | 2;
+    // 2 and 3 for the left button only
+    count: 1 | 2 | 3;
     expectedRef: string;
     expectedTargetUrl?: string;
   }): Promise<PageAgentResult<ActionResult>>;

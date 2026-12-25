@@ -33,6 +33,7 @@ import {
   send,
   withFocusEvents,
 } from "./page-target";
+import { selectParagraph } from "./page-paragraph";
 import { lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
 
 export function inspectClick({
@@ -59,13 +60,13 @@ export async function click({
 }: {
   target: MouseTarget;
   button: MouseButton;
-  count: 1 | 2;
+  count: 1 | 2 | 3;
   expectedRef: string;
   expectedTargetUrl?: string;
 }): Promise<ActionResult> {
   const isLeft = button === "left";
-  if (!isLeft && count === 2) {
-    throw new Error("Only the left button can click twice");
+  if (!isLeft && count > 1) {
+    throw new Error("Only the left button can click several times");
   }
   const { element, hit } = locate(target);
   if (referenceOf(element) !== expectedRef) {
@@ -84,11 +85,7 @@ export async function click({
       return describe(rightClickAt(spot));
     }
     const first = clickAt(spot, expectedTargetUrl, 1);
-    return describe(
-      count === 1 || !first.clicked
-        ? first.note
-        : await clickAgain(spot, expectedTargetUrl, first)
-    );
+    return describe(await clickAgain(spot, expectedTargetUrl, first, count));
   });
 }
 
@@ -127,6 +124,10 @@ function clickAt(
   const { hit, clicked } = spot;
   checkClick(pathOf(hit), expectedUrl);
   const pressed = press(spot, 0, detail);
+  const selectionNote =
+    detail === 3 && pressed.isAllowed && !selectParagraph(spot)
+      ? "There is no text to select there."
+      : undefined;
 
   // The page may have moved or replaced something since
   const released = elementAt(spot);
@@ -141,49 +142,59 @@ function clickAt(
 
   const path = pathOf(target);
   checkClick(path, expectedUrl);
-  const note = describeClick(path);
+  const note = describeClick(path) ?? selectionNote;
   const isAllowed = withFocusEvents(() =>
     send(target, createPointerEvent("click", spot, { detail }))
   );
-  return { clicked: target, isAllowed, note: isAllowed ? note : undefined };
+  return {
+    clicked: target,
+    isAllowed,
+    note: isAllowed ? note : selectionNote,
+  };
 }
 
 /**
- * Does the second click of a double click, unless the first one made it another click
+ * Does the other clicks of a double or triple click, unless one made the next another click
  */
 async function clickAgain(
   spot: Located,
   expectedUrl: string | undefined,
-  { isAllowed, note }: Click
+  first: Click,
+  count: number
 ): Promise<string | undefined> {
-  const stop = (reason: string) =>
-    [note, `There was only one click: ${reason}`].filter(Boolean).join(" ");
-  const isFollowed = expectedUrl !== undefined && isAllowed;
-  if (!isFollowed) {
-    // Many pages only take the first click into account afterwards
+  let last = first;
+  for (let detail = 2; detail <= count && last.clicked; detail++) {
+    const { isAllowed, note } = last;
+    const stop = (reason: string) =>
+      [
+        note,
+        `There ${detail === 2 ? "was only one click" : "were only two clicks"}: ${reason}`,
+      ]
+        .filter(Boolean)
+        .join(" ");
+    if (expectedUrl !== undefined && isAllowed) {
+      return stop("that element loads a page, or sends a form.");
+    }
+    // Many pages only take a click into account afterwards
     await pause();
+    if (isLeaving()) {
+      return stop("the last one makes the page go to another one.");
+    }
+    const hit = elementAt(spot);
+    if (!hit || !pathOf(hit).includes(spot.clicked)) {
+      return stop("the last one moved, covered or removed that element.");
+    }
+    try {
+      checkUsable(hit);
+      last = clickAt({ ...spot, hit }, expectedUrl, detail);
+    } catch (error) {
+      return stop((error as Error).message);
+    }
+    if (detail === 2 && last.clicked?.isConnected) {
+      send(last.clicked, createMouseEvent("dblclick", spot, { detail }));
+    }
   }
-  if (isFollowed) {
-    return stop("that element loads a page, or sends a form.");
-  }
-  if (isLeaving()) {
-    return stop("the first one makes the page go to another one.");
-  }
-  const hit = elementAt(spot);
-  if (!hit || !pathOf(hit).includes(spot.clicked)) {
-    return stop("the first one moved, covered or removed that element.");
-  }
-  let second: Click;
-  try {
-    checkUsable(hit);
-    second = clickAt({ ...spot, hit }, expectedUrl, 2);
-  } catch (error) {
-    return stop((error as Error).message);
-  }
-  if (second.clicked?.isConnected) {
-    send(second.clicked, createMouseEvent("dblclick", spot, { detail: 2 }));
-  }
-  return second.note;
+  return last.note;
 }
 
 // "contextmenu" comes with the press on Linux and macOS, with the release on Windows

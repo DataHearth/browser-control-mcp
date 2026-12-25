@@ -108,7 +108,7 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
     id: "click-page-element",
     name: "Click Page Element",
-    description: `Allows the MCP server to click, double-click and right-click links, buttons and any other point of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    description: `Allows the MCP server to click, double-click, triple-click and right-click links, buttons and any other point of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
     enabledByDefault: false,
     actsOnPages: true,
   },

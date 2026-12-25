@@ -187,7 +187,7 @@ const errorOf = (result: PageAgentResult<unknown>): string | undefined =>
 
 interface ClickOptions {
   button?: MouseButton;
-  count?: 1 | 2;
+  count?: 1 | 2 | 3;
 }
 // As the extension does: what is found first must be what gets the click
 const clickOn = async (
@@ -803,6 +803,100 @@ describe("actions of the page agent", () => {
         const { note } = valueOf(await click("#b", { count: 2 }));
         expect(note).toMatch(/only one click.*sends a form/);
         expect(onSubmit).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    describe("three times", () => {
+      const caretAt = (offsetNode: Node | null, offset: number) => {
+        document.caretPositionFromPoint = () =>
+          offsetNode && ({ offsetNode, offset } as CaretPosition);
+      };
+      const selected = () => String(getSelection());
+      const text = (selector: string) => get(selector).firstChild as Text;
+      beforeEach(() => getSelection()?.removeAllRanges());
+
+      it("should send three clicks and a single double click", async () => {
+        document.body.innerHTML = `<p role="button" id="b">Some text</p>`;
+        caretAt(text("#b"), 6);
+        const seen: string[] = [];
+        for (const name of ["mousedown", "mouseup", "click", "dblclick"]) {
+          get("#b").addEventListener(name, (event) =>
+            seen.push(`${name} ${(event as MouseEvent).detail} ${selected()}`)
+          );
+        }
+        expect(valueOf(await click("#b", { count: 3 })).note).toBeUndefined();
+        expect(seen).toEqual([
+          ...["mousedown 1 ", "mouseup 1 ", "click 1 "],
+          ...["mousedown 2 ", "mouseup 2 ", "click 2 ", "dblclick 2 "],
+          ...["mousedown 3 ", "mouseup 3 Some text", "click 3 Some text"],
+        ]);
+      });
+
+      it.each([
+        [
+          "a block",
+          `<p role="button" id="b"><i>a</i> b <b id="t">c</b> d</p>`,
+          "a b c d",
+        ],
+        [
+          "a line",
+          `<p role="button" id="b">a<br><b id="t">b</b> c<br>d</p>`,
+          "b c",
+        ],
+        [
+          "what is around blocks",
+          `<div role="button" id="b">a<p>b</p><b id="t">c</b> d<p>e</p></div>`,
+          "c d",
+        ],
+        [
+          "around an inline block",
+          `<p role="button" id="b">a <b id="t" style="display: inline-block">b</b> c</p>`,
+          "a b c",
+        ],
+        [
+          "a kept line",
+          `<pre role="button" id="b" style="white-space: pre">a\n<b id="t">b</b> c\nd</pre>`,
+          "b c",
+        ],
+      ])("should select %s", async (_name, html, wanted) => {
+        // jsdom gives another display to these
+        document.body.innerHTML = `<style>b, i, br { display: inline }</style>${html}`;
+        caretAt(text("#t"), 1);
+        await click("#b", { count: 3 });
+        expect(selected()).toBe(wanted);
+      });
+
+      it("should select in a field: all of it, or a line", async () => {
+        document.body.innerHTML = `<input id="i" value="a b"><textarea id="t">a\nb c\nd</textarea>`;
+        const [input, area] = [get("#i"), get("#t")] as HTMLInputElement[];
+        caretAt(input, 1);
+        await click("#i", { count: 3 });
+        expect([input.selectionStart, input.selectionEnd]).toEqual([0, 3]);
+        caretAt(area, 3);
+        await click("#t", { count: 3 });
+        expect([area.selectionStart, area.selectionEnd]).toEqual([2, 5]);
+      });
+
+      it("should say when nothing is selected", async () => {
+        document.body.innerHTML = `<div role="button" id="b"></div>`;
+        caretAt(null, 0);
+        const { note } = valueOf(await click("#b", { count: 3 }));
+        expect(note).toMatch(/no text to select/);
+      });
+
+      it("should leave the selection to a page that prevents it", async () => {
+        document.body.innerHTML = `<p role="button" id="b">Some text</p>`;
+        caretAt(text("#b"), 6);
+        get("#b").addEventListener("mousedown", (e) => e.preventDefault());
+        expect(valueOf(await click("#b", { count: 3 })).note).toBeUndefined();
+        expect(selected()).toBe("");
+      });
+
+      it("should stop after the second click when it removes the element", async () => {
+        document.body.innerHTML = `<p role="button" id="b">Some text</p>`;
+        get("#b").addEventListener("dblclick", () => get("#b").remove());
+        const { note } = valueOf(await click("#b", { count: 3 }));
+        expect(note).toMatch(/only two clicks: .*removed/);
       });
     });
 

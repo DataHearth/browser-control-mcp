@@ -44,7 +44,7 @@ This is a monorepo with three main components:
 - `firefox-extension/page-reader.ts`, `page-agent.ts`, `page-tree.ts`: Structure of a page
 - `firefox-extension/page-actions.ts`: Mouse, typing, lists, keys, uploads and scrolling, seen from the background script: checks, then wait for the effect
 - `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
-- `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
+- `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-paragraph.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
 - `mcp-server/debugging-tools.ts`, `mcp-server/page-text.ts`: The three debugging tools, and the quoting of page text in the answers
 - `firefox-extension/debug-captures.ts`, `capture-log.ts`, `capture-consent.ts`: Captures of the console and of the requests: who may have them, when they end, what the toolbar button does
@@ -100,6 +100,7 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - Before a click, Enter or Space, `inspectTarget()` gives the URL that it would load, for `checkUrlToLoad()`. The action gets it back as `expectedTargetUrl` and refuses when the page changed it. `linkUrlOf()` decides what a link is and where it leads: it must agree with Firefox (`:any-link`, MathML, animated SVG addresses), or the check is bypassed
 - Events run code of the page: check again after each one what the next step relies on
 - Events made by a script have few default actions: `page-keys.ts` does those of the keyboard itself, checked against real keys in Firefox. It never touches the clipboard
+- Firefox selects nothing for the events of a script: `page-paragraph.ts` does it for the third press of a triple click, checked against a real mouse
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
 - `waitForNavigation()` listens before the action starts. The element is then described again (`describeElement()`), since frameworks update the page after the events
 - The preparation shares one deadline, the effect has another: their sum must stay below `ACTION_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`, or an action happens after the server gave up

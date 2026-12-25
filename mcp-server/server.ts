@@ -277,6 +277,7 @@ mcpServer.registerTool(
     ${MOUSE_TARGET_RULES}
     ${ACTION_RULES}
     Links and forms only lead where navigate-browser-tab may go. Firefox usually blocks the new tabs and windows that a click opens: load a link of that kind with open-browser-tab.
+    A triple click selects the paragraph at that point, or all the text of a single-line field. press-page-key with Backspace then deletes it. A double click selects nothing.
     A right click only opens the menus that the page draws itself, never the one of Firefox.
     A click cannot choose files: use upload-page-files.
   `,
@@ -285,9 +286,11 @@ mcpServer.registerTool(
       ...mouseTarget,
       button: z.enum(["left", "right"]).default("left"),
       count: z
-        .literal([1, 2])
+        .literal([1, 2, 3])
         .default(1)
-        .describe("2 for a double click, with the left button only"),
+        .describe(
+          "2 for a double click, 3 for a triple click, with the left button only"
+        ),
     },
     annotations: {
       title: "Click page element",
@@ -298,15 +301,13 @@ mcpServer.registerTool(
     },
   },
   async ({ tabId, button, count, ...target }) => {
-    if (button === "right" && count === 2) {
-      throw new Error("A double click needs the left button");
+    if (button === "right" && count > 1) {
+      throw new Error("A double or triple click needs the left button");
     }
     const action =
       button === "right"
         ? "Right-clicked"
-        : count === 2
-          ? "Double-clicked"
-          : "Clicked";
+        : { 1: "Clicked", 2: "Double-clicked", 3: "Triple-clicked" }[count];
     return describeAction(
       action,
       await browserApi.performAction({

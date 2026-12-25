@@ -103,8 +103,8 @@ export interface ClickElementServerMessage extends ServerMessageBase {
   tabId: number;
   target: MouseTarget;
   button: "left" | "right";
-  // 2 for the left button only
-  count: 1 | 2;
+  // 2 and 3 for the left button only
+  count: 1 | 2 | 3;
 }
 
 export interface HoverElementServerMessage extends ServerMessageBase {

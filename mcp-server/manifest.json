@@ -72,7 +72,7 @@
     },
     {
       "name": "click-page-element",
-      "description": "Click, double-click or right-click a link, a button or another element of a webpage, in a tab opened by this server (off by default, requires user consent)"
+      "description": "Click, double-click, triple-click or right-click a link, a button or another element of a webpage, in a tab opened by this server (off by default, requires user consent)"
     },
     {
       "name": "hover-page-element",
