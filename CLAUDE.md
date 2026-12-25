@@ -45,7 +45,7 @@ This is a monorepo with three main components:
 - `firefox-extension/agent-calls.ts`, `frames.ts`, `page-frame.ts`: Calls to the agent of a page or of a frame; access to the frames, and what the pages around them hide
 - `firefox-extension/page-actions.ts`: Mouse, typing, lists, keys, uploads and scrolling, seen from the background script: checks, then wait for the effect
 - `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
-- `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-paragraph.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
+- `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-selection.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
 - `firefox-extension/page-overrides.ts`, `page-popups.ts`: Methods of the page replaced for the time of an action, and the tabs that Firefox did not let it open
 - `mcp-server/page-batch.ts`: The tools that work in one tab, alone or as the steps of `run-page-actions`
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
@@ -115,7 +115,7 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - Before a click, Enter or Space, `inspectTarget()` gives the URL that it would load, for `checkUrlToLoad()`. The action gets it back as `expectedTargetUrl` and refuses when the page changed it. `linkUrlOf()` decides what a link is and where it leads: it must agree with Firefox (`:any-link`, MathML, animated SVG addresses), or the check is bypassed
 - Events run code of the page: check again after each one what the next step relies on
 - Events made by a script have few default actions: `page-keys.ts` does those of the keyboard itself, checked against real keys in Firefox. It never touches the clipboard
-- Firefox selects nothing for the events of a script: `page-paragraph.ts` does it for the third press of a triple click, checked against a real mouse
+- Firefox selects nothing for the events of a script: `page-selection.ts` places the caret, extends the selection with shift, then selects a word and a paragraph, checked against a real mouse
 - `run-page-actions` runs in the server, one message per step, so that no check of the extension can be skipped. Register a tool with `pageTools.register()` to allow it there, never `upload-page-files`: an approval of the batch must not cover the sending of files. A result that the assistant must read before it goes on sets `needsLook`
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
 - For a script, Firefox opens no tab: neither with ctrl, meta or shift, nor for `_blank`, and `window.open()` returns `null`. `findNewTab()` and `page-popups.ts` tell the address, and `openNewTab()` opens it after `checkUrlToLoad()`, one per action, never when a tab was opened or the page moved

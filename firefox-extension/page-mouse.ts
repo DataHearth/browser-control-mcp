@@ -356,6 +356,9 @@ export function startMouseAction(
 
 let heldModifiers: Modifier[] = [];
 
+export const isHeld = (modifier: Modifier): boolean =>
+  heldModifiers.includes(modifier);
+
 /**
  * Holds keys of the keyboard down during an action of the mouse
  */
@@ -541,10 +544,10 @@ export function createMouseInit<T extends MouseEventInit>(
     clientY: y,
     screenX: Math.round(mozInnerScreenX + x),
     screenY: Math.round(mozInnerScreenY + y),
-    ctrlKey: heldModifiers.includes("ctrl"),
-    shiftKey: heldModifiers.includes("shift"),
-    altKey: heldModifiers.includes("alt"),
-    metaKey: heldModifiers.includes("meta"),
+    ctrlKey: isHeld("ctrl"),
+    shiftKey: isHeld("shift"),
+    altKey: isHeld("alt"),
+    metaKey: isHeld("meta"),
     ...init,
   };
 }

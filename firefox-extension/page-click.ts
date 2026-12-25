@@ -14,6 +14,7 @@ import {
   createMouseEvent,
   createPointerEvent,
   elementAt,
+  isHeld,
   type Located,
   locate,
   moveOnto,
@@ -36,7 +37,7 @@ import {
   send,
   withFocusEvents,
 } from "./page-target";
-import { selectParagraph } from "./page-paragraph";
+import { placeCaret, selectParagraph, selectWord } from "./page-selection";
 import { watchPopups } from "./page-popups";
 import { isLink, lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
 
@@ -166,10 +167,7 @@ function clickAt(
   const { hit, clicked } = spot;
   checkClick(pathOf(hit), expectedUrl);
   const pressed = press(spot, 0, detail);
-  const selectionNote =
-    detail === 3 && pressed.isAllowed && !selectParagraph(spot)
-      ? "There is no text to select there."
-      : undefined;
+  const selectionNote = pressed.isAllowed ? select(spot, detail) : undefined;
 
   // The page may have moved or replaced something since
   const released = elementAt(spot);
@@ -193,6 +191,23 @@ function clickAt(
     isAllowed,
     note: isAllowed ? note : selectionNote,
   };
+}
+
+function select(spot: Spot, detail: number): string | undefined {
+  if (detail === 3) {
+    return selectParagraph(spot)
+      ? undefined
+      : "There is no text to select there.";
+  }
+  // With the others, Firefox adds to the selection, or selects a cell
+  if (!isHeld("ctrl") && !isHeld("meta")) {
+    if (detail === 1) {
+      placeCaret(spot, isHeld("shift"));
+    } else {
+      selectWord(spot);
+    }
+  }
+  return undefined;
 }
 
 /**

@@ -318,8 +318,8 @@ pageTools.register(
     ${MOUSE_TARGET_RULES}
     ${ACTION_RULES}
     Links and forms only lead where navigate-browser-tab may go. When a click opens another tab, the answer gives its tabId. A tab that a script of the page tries to open on another site is left to you: the answer gives its address.
-    With ctrl, meta or shift, a click on a link opens it in another tab. Elsewhere, only the scripts of the page get the modifiers, for example to select several rows: shift does not extend a selection of text.
-    A triple click selects the paragraph at that point, or all the text of a single-line field. type-in-page-element with the mode "insert" then replaces it, press-page-key with Backspace deletes it. A double click selects nothing.
+    With ctrl, meta or shift, a click on a link opens it in another tab. Elsewhere, shift extends the selection of text from the last click up to that point, and the scripts of the page get the modifiers, for example to select several rows.
+    A triple click selects the paragraph at that point, or all the text of a single-line field. type-in-page-element with the mode "insert" then replaces it, press-page-key with Backspace deletes it. A double click selects a word.
     A right click only opens the menus that the page draws itself, never the one of Firefox.
     A click cannot choose files: use upload-page-files.
   `,

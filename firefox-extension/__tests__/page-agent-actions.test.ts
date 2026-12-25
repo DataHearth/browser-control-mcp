@@ -268,6 +268,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   document.body.innerHTML = "";
+  document.caretPositionFromPoint = () => null;
   cover = null;
 });
 
@@ -819,13 +820,92 @@ describe("actions of the page agent", () => {
       });
     });
 
+    const caretAt = (offsetNode: Node | null, offset: number) => {
+      document.caretPositionFromPoint = () =>
+        offsetNode && ({ offsetNode, offset } as CaretPosition);
+    };
+    const selected = () => String(getSelection());
+    const text = (selector: string) => get(selector).firstChild as Text;
+
+    describe("in a text", () => {
+      beforeEach(() => getSelection()?.removeAllRanges());
+      const shift = { modifiers: ["shift"] } as ClickOptions;
+
+      it("should put the caret there, then select up to there with shift", async () => {
+        document.body.innerHTML = `<p role="button" id="b">Some text</p>`;
+        caretAt(text("#b"), 2);
+        await click("#b");
+        expect(getSelection()?.focusOffset).toBe(2);
+        expect(selected()).toBe("");
+        caretAt(text("#b"), 6);
+        await click("#b", shift);
+        expect(selected()).toBe("me t");
+      });
+
+      it("should do the same in a field, both ways", async () => {
+        document.body.innerHTML = `<input id="i" value="abcdef"><input id="n" type="number" value="12">`;
+        const input = get<HTMLInputElement>("#i");
+        const range = () => [
+          input.selectionStart,
+          input.selectionEnd,
+          input.selectionDirection,
+        ];
+        caretAt(input, 3);
+        await click("#i");
+        expect(range().slice(0, 2)).toEqual([3, 3]);
+        caretAt(input, 1);
+        await click("#i", shift);
+        expect(range()).toEqual([1, 3, "backward"]);
+        caretAt(input, 5);
+        await click("#i", shift);
+        expect(range()).toEqual([3, 5, "forward"]);
+        caretAt(get("#n"), 1);
+        expect((await click("#n")).ok).toBe(true);
+      });
+
+      it.each([
+        [`<button id="b">x</button>`, undefined],
+        [`<a id="b" href="#x">x</a>`, undefined],
+        [`<p role="button" id="b" style="user-select: none">x</p>`, undefined],
+        [`<p role="button" id="b">x</p>`, ["ctrl"]],
+      ] as [string, Modifier[] | undefined][])(
+        "should keep what is selected for %s %j",
+        async (html, modifiers) => {
+          document.body.innerHTML = `<p id="p">kept</p>${html}`;
+          // That of jsdom moves the selection
+          get<HTMLElement>("#b").focus = () => {};
+          getSelection()?.selectAllChildren(get("#p"));
+          caretAt(text("#b"), 0);
+          await click("#b", { modifiers });
+          expect(selected()).toBe("kept");
+        }
+      );
+
+      it.each([
+        [0, "L"],
+        [1, "'"],
+        [4, "été"],
+        [5, "été"],
+        [6, " "],
+        [8, "foo_1"],
+      ])(
+        "should select the word at %d with two clicks",
+        async (offset, word) => {
+          document.body.innerHTML = `<p role="button" id="b">L'été  foo_1</p><input id="i" value="L'été  foo_1">`;
+          caretAt(text("#b"), offset);
+          await click("#b", { count: 2 });
+          expect(selected().trim()).toBe(word.trim());
+          const input = get<HTMLInputElement>("#i");
+          caretAt(input, offset);
+          await click("#i", { count: 2 });
+          const { value, selectionStart, selectionEnd } = input;
+          const inField = value.slice(selectionStart!, selectionEnd!);
+          expect(inField.trim()).toBe(word.trim());
+        }
+      );
+    });
+
     describe("three times", () => {
-      const caretAt = (offsetNode: Node | null, offset: number) => {
-        document.caretPositionFromPoint = () =>
-          offsetNode && ({ offsetNode, offset } as CaretPosition);
-      };
-      const selected = () => String(getSelection());
-      const text = (selector: string) => get(selector).firstChild as Text;
       beforeEach(() => getSelection()?.removeAllRanges());
 
       it("should send three clicks and a single double click", async () => {
@@ -840,8 +920,9 @@ describe("actions of the page agent", () => {
         expect(valueOf(await click("#b", { count: 3 })).note).toBeUndefined();
         expect(seen).toEqual([
           ...["mousedown 1 ", "mouseup 1 ", "click 1 "],
-          ...["mousedown 2 ", "mouseup 2 ", "click 2 ", "dblclick 2 "],
-          ...["mousedown 3 ", "mouseup 3 Some text", "click 3 Some text"],
+          ...["mousedown 2 ", "mouseup 2 text", "click 2 text"],
+          ...["dblclick 2 text", "mousedown 3 text"],
+          ...["mouseup 3 Some text", "click 3 Some text"],
         ]);
       });
 
