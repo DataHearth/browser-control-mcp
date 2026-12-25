@@ -1,9 +1,12 @@
-import { createAgentCall } from "../agent-calls";
+import { callPageAgent } from "../agent-calls";
 import { readPage } from "../page-reader";
 import { mockBrowser, setStorage } from "./setup";
 
-const { permissions, tabs } = mockBrowser;
+const { permissions, scripting, tabs } = mockBrowser;
 const request = { cmd: "read-page", tabId: 3, filter: "all" } as const;
+const PAGE = { tabId: 3, frameId: 0 };
+// In the code of a call to the agent
+const METHOD = /\(\.\.\.\["(\w+)",/;
 const snapshot = { url: "https://example.com:8443/a", tree: "main" };
 
 beforeEach(() => {
@@ -29,7 +32,7 @@ it("injects the agent, then calls it for the origin that was checked", async () 
   expect(permissions.contains).toHaveBeenCalledWith({
     origins: ["https://example.com/*"],
   });
-  const [injection, call] = tabs.executeScript.mock.calls;
+  const [injection, call]: any[] = tabs.executeScript.mock.calls;
   expect(injection).toEqual([3, { file: "/dist/page-agent.js" }]);
 
   const readPageMock = jest.fn();
@@ -60,7 +63,7 @@ describe("a frame", () => {
     tabs.executeScript.mockImplementation(
       async (_tabId, { file, code, frameId = 0 }) => {
         const [, method = file ? "inject" : "origin"] =
-          /PageAgent\.(\w+)\(/.exec(code ?? "") ?? [];
+          METHOD.exec(code ?? "") ?? [];
         calls.push(`${frameId} ${method}`);
         switch (method) {
           case "origin":
@@ -88,8 +91,7 @@ describe("a frame", () => {
       "40 inject",
       "40 readPage",
     ]);
-    const [, { code, matchAboutBlank }] = tabs.executeScript.mock.lastCall!;
-    expect(matchAboutBlank).toBe(true);
+    const [, { code }] = tabs.executeScript.mock.lastCall!;
     expect(code).toContain(`"expectedOrigin":"${SITE}"`);
     expect(code).not.toContain("abc-1");
   });
@@ -127,7 +129,21 @@ describe("a frame", () => {
     expect(tabs.create).not.toHaveBeenCalled();
   });
 
-  it.each([undefined, "null"])(
+  it("is of the site of the page around it when that one wrote it", async () => {
+    origin = "about:srcdoc";
+    found = { frameId: 40 };
+    const run = tabs.executeScript.getMockImplementation()!;
+    tabs.executeScript.mockImplementation(async (tabId, details) =>
+      /getFrameId/.test(details.code) ? [0] : run(tabId, details)
+    );
+    expect((await read()).isFrame).toBe(true);
+    const { code } = tabs.executeScript.mock.lastCall![1];
+    expect(code).toContain('"expectedOrigin":"about:srcdoc"');
+    setStorage({ domainDenyList: ["example.com"] });
+    await expect(read(`abc-1@${(40).toString(36)}`)).rejects.toThrow(/deny/);
+  });
+
+  it.each([undefined, "null", "about:blank"])(
     "is not read when its site is %s",
     async (own) => {
       origin = own;
@@ -193,21 +209,45 @@ it("explains that the page changed when the agent is gone", async () => {
   await expect(readPage(request)).rejects.toThrow(/read the page again/);
 });
 
-it("gives a call up once its deadline is over", () => {
-  const scroll = jest.fn(() => "scrolled");
-  (globalThis as any).browserControlPageAgent = { scroll };
-  expect(eval(createAgentCall("scroll", {}, Date.now() - 1))).toBeNull();
-  expect(scroll).not.toHaveBeenCalled();
-  expect(eval(createAgentCall("scroll", {}, Date.now() + 60000))).toBe(
-    "scrolled"
-  );
-  delete (globalThis as any).browserControlPageAgent;
+it.each([0, 40])(
+  "gives a call up once its deadline is over, in the frame %d",
+  async (frameId) => {
+    tabs.executeScript.mockImplementation(async (_tabId, { code }) => [
+      await eval(code),
+    ]);
+    const scroll = jest.fn(() => "scrolled");
+    (globalThis as any).browserControlPageAgent = { scroll };
+    const call = (deadline?: number) =>
+      callPageAgent(
+        { ...PAGE, frameId },
+        "scroll",
+        { expectedOrigin: "x" },
+        deadline
+      );
+    expect(await call(Date.now() - 1)).toBeNull();
+    expect(scroll).not.toHaveBeenCalled();
+    expect(await call(Date.now() + 60000)).toBe("scrolled");
+    expect(await call()).toBe("scrolled");
+    delete (globalThis as any).browserControlPageAgent;
+    expect(await call()).toBeNull();
+  }
+);
+
+it("tells what went wrong in a frame", async () => {
+  scripting.executeScript.mockResolvedValueOnce([
+    { frameId: 40, error: new Error("Broken") },
+  ]);
+  const frame = { ...PAGE, frameId: 40 };
+  await expect(
+    callPageAgent(frame, "scroll", { expectedOrigin: "x" })
+  ).rejects.toThrow(/a frame in tab 3: Broken/);
 });
 
-it("keeps the argument of a call from being read as code", () => {
+it("keeps the argument of a call from being read as code", async () => {
   const ref = "\"'`\\\u2028\u2029</script>${alert(1)}\n";
-  const code = createAgentCall("readPage", { ref });
-  expect(code).not.toMatch(/[\u2028\u2029\n]/);
+  await callPageAgent(PAGE, "readPage", { ref } as any);
+  const [, { code }] = tabs.executeScript.mock.lastCall!;
+  expect(code).not.toMatch(/[\u2028\u2029]/);
 
   const readPageMock = jest.fn();
   (globalThis as any).browserControlPageAgent = { readPage: readPageMock };

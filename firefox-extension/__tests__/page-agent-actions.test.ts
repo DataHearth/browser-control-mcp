@@ -2440,7 +2440,68 @@ describe("actions of the page agent", () => {
       frame.style.padding = "3px";
       expect(valueOf(place({ x: 2, y: 4 }))).toEqual({
         points: [{ x: 3, y: top + 4 }],
+        forbidden: [],
       });
+    });
+
+    it("should find the page that a point is in, and where", () => {
+      const frame = get<HTMLElement>("#frame");
+      const { top } = frame.getBoundingClientRect();
+      Object.defineProperties(frame, {
+        clientWidth: { value: 2 * LINE_HEIGHT - 2 },
+        clientHeight: { value: 2 * LINE_HEIGHT - 2 },
+      });
+      frame.style.padding = "3px";
+      const at = (x: number, y: number) =>
+        agent().frameAt({ expectedOrigin, x, y });
+      cover = frame;
+      expect(valueOf(at(3, top + 4))).toEqual({
+        frameId: FRAME_ID,
+        url: "https://pay.test/a",
+        point: { x: 2, y: 4 },
+      });
+      // For placeFrame(), which only knows those that were asked for
+      expect(valueOf(place({ x: 2, y: 4 }))).toMatchObject({ points: [{}] });
+      expect(valueOf(at(1, top + 4))).toBeUndefined();
+      cover = get("#title");
+      expect(valueOf(at(3, top + 4))).toBeUndefined();
+      cover = frame;
+      const turns = { rotate: "3deg", scale: "-1 1", offsetPath: "ray(1deg)" };
+      const { getComputedStyle: native } = window;
+      for (const [name, value] of Object.entries(turns)) {
+        // jsdom only knows some of them
+        window.getComputedStyle = (element) => {
+          const style = native(element);
+          return element === document.body
+            ? new Proxy(style, {
+                get: (_, key) =>
+                  key === name ? value : Reflect.get(style, key, style),
+              })
+            : style;
+        };
+        expect(errorOf(at(3, top + 4))).toMatch(/turned.*\[ref=/);
+        expect(errorOf(place({ x: 2, y: 4 }))).toMatch(/turned/);
+        expect(valueOf(place())).toMatchObject({ points: [] });
+      }
+      window.getComputedStyle = native;
+    });
+
+    it.each([
+      ["allow-scripts", ["popups", "forms"]],
+      ["allow-popups allow-scripts", ["popups", "forms"]],
+      ["allow-popups allow-popups-to-escape-sandbox", ["forms"]],
+      ["allow-forms allow-popups allow-popups-to-escape-sandbox", []],
+    ])("should tell what sandbox=%j forbids", (sandbox, forbidden) => {
+      const frame = get("#frame");
+      find("#frame");
+      frame.setAttribute("sandbox", sandbox);
+      // jsdom does not have it
+      Object.assign(frame, {
+        sandbox: {
+          contains: (name: string) => sandbox.split(" ").includes(name),
+        },
+      });
+      expect(valueOf(place())).toMatchObject({ forbidden });
     });
 
     it("should tell what stands in the way", () => {

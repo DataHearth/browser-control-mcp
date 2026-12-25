@@ -12,7 +12,7 @@ import { mockBrowser, setStorage } from "./setup";
 const { runtime, tabs } = mockBrowser;
 // That of the page of jsdom, for the script that starts the load
 const { origin } = location;
-const page = { tabId: 7, frameId: 0, origin };
+const page = { tabId: 7, frameId: 0, origin, site: origin };
 const START = `${origin}/robots.txt`;
 const link: NewTab = {
   url: "https://other.test/a",
@@ -112,6 +112,9 @@ it.each([
   expect(tabs.create).toHaveBeenCalledTimes(1);
   expect(tabs.create.mock.calls[0][0].url).toBe(START);
   expect(started).toEqual([{ ...wanted, referrer: link.from }]);
+  for (const [, details] of tabs.executeScript.mock.calls) {
+    expect(details).not.toHaveProperty("runAt");
+  }
 });
 
 it.each([
@@ -155,7 +158,7 @@ it("keeps what a form sends in its address", async () => {
 });
 
 it("starts nothing from another site than the one of the page", async () => {
-  const outcome = openForPage({ ...page, origin: "https://shop.test" }, link);
+  const outcome = openForPage({ ...page, site: "https://shop.test" }, link);
   await flush();
   expect((await outcome).unopenedUrl).toBe(link.url);
   expect(started).toEqual([]);

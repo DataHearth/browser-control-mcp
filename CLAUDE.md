@@ -98,14 +98,16 @@ A tab opened by an action is adopted when it is created during the wait of that 
 
 ### Frames
 
-Each frame has its own agent, called through `executeScript(frame, …)`. A reference made in a frame ends with `@<frame ID in base 36>`, so that every tool finds the frame without another argument.
+Each frame has its own agent, called through `callPageAgent(frame, …)`. A reference made in a frame ends with `@<frame ID in base 36>`, so that every tool finds the frame without another argument.
 
 - A frame needs the access to its own site. The page around it only gives a declared address, which may redirect: `checkFrameAccess()` checks both that one, to ask the user, and the origin read in the frame
 - `self.origin` is "null" in a sandboxed frame, `location.origin` in one without an address: use `pageOrigin()`
+- An isolated frame (`sandbox`) without an address is read only when the page around it wrote its content (`about:srcdoc`): it then goes by the access to that page, its `site`, while its `origin` stays "about:srcdoc" for `expectedOrigin`. A `data:` frame stays closed: nothing tells who wrote it. Only `browser.scripting` reaches these frames, hence the permission, for which Firefox shows no dialog
+- What a script must not do in a frame, an action must not do for it: `findForbidden()` tells what `sandbox` forbids. A tab of ours is never isolated, so it also takes `allow-popups-to-escape-sandbox`
 - A page can hide or cover a frame, and the frame cannot tell. Before any action in one but scrolling, `findObstacle()` asks every page around it, up to the tab's. As in the page of a tab, only the mouse needs what it points at to be uncovered
 - Secret fields are only allowed when both the tab and the frame are on loopback hosts
 - `browser.tabs.onUpdated` says nothing of the loads of a frame: `describeAgain()` finds out by calling the agent again, and `hasFrameMoved` tells the server
-- Coordinates are always those of the page of the tab, whose hit test stops at the frame
+- Coordinates are always those of the page of the tab. `findPointed()` follows them through the frames, with the access to each, down to the page that has the element: the action then runs there, as with a reference. A point never scrolls anything
 
 ### Page actions
 

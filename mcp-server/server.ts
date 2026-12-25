@@ -223,7 +223,7 @@ pageTools.register(
     const summary = [
       ...(page.isFrame
         ? [
-            "This is the page of an iframe. Act in it by reference only: coordinates are always those of the page of the tab.",
+            "This is the page of an iframe. Coordinates are always those of the page of the tab, never those of the iframe: here, act by reference.",
           ]
         : []),
       describePage(page),

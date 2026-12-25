@@ -29,7 +29,7 @@ const POPUP_ADVICE =
  * Opens a tab as the page would, on the same conditions as open-browser-tab
  */
 export async function openForPage(
-  { tabId, origin: site }: ReachedPage,
+  { tabId, site }: ReachedPage,
   newTab: NewTab
 ): Promise<TabOutcome> {
   const { url, isBackground, form, hasName, isForm, isIsolated } = newTab;
@@ -93,6 +93,7 @@ async function startLoad(
   const deadline = Date.now() + START_TIMEOUT_MS;
   const run = <A extends unknown[], T>(script: (...args: A) => T, args: A) =>
     Promise.race([
+      // Once it is loaded: Firefox drops a load that starts before, in a tab that is behind
       executeFunction({ tabId, frameId: 0 }, script, args).catch(
         () => undefined
       ),

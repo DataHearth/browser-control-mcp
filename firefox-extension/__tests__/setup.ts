@@ -59,6 +59,32 @@ const mockBrowser = {
     onUpdated: { addListener: jest.fn(), removeListener: jest.fn() },
     onRemoved: { addListener: jest.fn(), removeListener: jest.fn() },
   },
+  // The tests follow the calls of tabs.executeScript(), which cannot do all that this one does
+  scripting: {
+    executeScript: jest.fn(
+      async ({
+        target,
+        files,
+        func,
+        args = [],
+      }: Record<string, any>): Promise<object[]> => {
+        const [frameId] = target.frameIds;
+        const script = files
+          ? { file: files[0] }
+          : { code: `(${func})(...${JSON.stringify(args)})` };
+        const [result] = await (browser.tabs.executeScript as jest.Mock)(
+          target.tabId,
+          {
+            ...script,
+            frameId,
+          }
+        );
+        return [{ frameId, result }];
+      }
+    ),
+    insertCSS: jest.fn(),
+    removeCSS: jest.fn(),
+  },
   windows: {
     create: jest.fn(),
     get: jest.fn(),

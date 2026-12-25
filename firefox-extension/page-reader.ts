@@ -20,7 +20,7 @@ export async function readPage(
   request: ReadPageServerMessage | SearchPageServerMessage
 ): Promise<PageSnapshot & { isFrame: boolean }> {
   const { tabId, filter, ref, offset } = request;
-  const page = await reachPage({ tabId, frameId: frameIdOf([ref]) });
+  const page = await reachPage({ tabId, frameId: frameIdOf(ref) });
   await injectPageAgent(page);
   const inner = ref === undefined ? undefined : await openFrame(page, ref);
   const target = inner ?? page;
@@ -57,7 +57,7 @@ async function openFrame(
     return undefined;
   }
   const frame = { tabId, frameId: found.frameId };
-  const origin = await checkFrameAccess(frame, found.url);
-  await injectPageAgent(frame);
-  return { ...frame, origin };
+  const reached = await checkFrameAccess(frame, found.url);
+  await injectPageAgent(reached);
+  return reached;
 }

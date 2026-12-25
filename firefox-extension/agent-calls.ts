@@ -6,10 +6,8 @@ export interface PageFrame {
   frameId: number;
 }
 
-type Script = Omit<browser.extensionTypes.InjectDetails, "frameId">;
-
 export async function injectPageAgent(frame: PageFrame): Promise<void> {
-  await executeScript(frame, { file: "/dist/page-agent.js" });
+  await execute(frame, { file: "/dist/page-agent.js" });
 }
 
 /**
@@ -24,20 +22,51 @@ export async function callPageAgent<M extends keyof PageAgent>(
   argument: Parameters<PageAgent[M]>[0],
   deadline?: number
 ): Promise<Awaited<ReturnType<PageAgent[M]>> | null | undefined> {
-  const code = createAgentCall(method, argument, deadline);
-  const [result] = await executeScript(frame, { code });
-  return result;
+  return executeFunction(frame, callAgent, [
+    method,
+    argument,
+    // Infinity does not go through JSON
+    deadline ?? null,
+  ]);
 }
 
-export async function executeScript(
+// Runs in the page, without anything of this file
+function callAgent(
+  method: string,
+  argument: object,
+  deadline: number | null
+): any {
+  const { browserControlPageAgent: agent } = globalThis as any;
+  return !agent || (deadline !== null && Date.now() > deadline)
+    ? null
+    : agent[method](argument);
+}
+
+/**
+ * Runs a function in a page. The function must not use anything of the file that it is written in.
+ * @param isImmediate Whether not to wait for the page to be loaded
+ */
+export async function executeFunction<A extends unknown[], T>(
+  frame: PageFrame,
+  run: (...args: A) => T,
+  args: A,
+  isImmediate = false
+): Promise<Awaited<T>> {
+  return execute(frame, { run, args, isImmediate });
+}
+
+type Script =
+  | { file: string }
+  | { run: (...args: any[]) => unknown; args: unknown[]; isImmediate: boolean };
+
+async function execute(
   { tabId, frameId }: PageFrame,
   script: Script
-): Promise<any[]> {
-  // Frames without an address of their own are pages of the site that made them
-  const details =
-    frameId === 0 ? script : { ...script, frameId, matchAboutBlank: true };
+): Promise<any> {
   try {
-    return await browser.tabs.executeScript(tabId, details);
+    return frameId === 0
+      ? await executeInTab(tabId, script)
+      : await executeInFrame({ tabId, frameIds: [frameId] }, script);
   } catch (error) {
     throw new Error(
       `Firefox could not access the page of ${frameId === 0 ? "" : "a frame in "}tab ${tabId}: ${
@@ -47,37 +76,71 @@ export async function executeScript(
   }
 }
 
-/**
- * Runs a function in a page as soon as it has a document. The function must not use anything of
- * the file that it is written in.
- */
-export async function executeFunction<A extends unknown[], T>(
-  frame: PageFrame,
-  run: (...args: A) => T,
-  args: A
-): Promise<T> {
-  const [result] = await executeScript(frame, {
-    code: `(${run})(...${toCode(args)})`,
-    runAt: "document_start",
-  });
+async function executeInTab(tabId: number, script: Script): Promise<any> {
+  const [result] = await browser.tabs.executeScript(
+    tabId,
+    "file" in script
+      ? script
+      : {
+          code: `(${script.run})(...${toCode(script.args)})`,
+          ...(script.isImmediate && { runAt: "document_start" }),
+        }
+  );
   return result;
 }
 
+// tabs.executeScript() does not reach the isolated documents without an address
+async function executeInFrame(
+  target: browser.scripting.InjectionTarget,
+  script: Script
+): Promise<any> {
+  const [injection] = await browser.scripting.executeScript(
+    "file" in script
+      ? { target, files: [script.file] }
+      : {
+          target,
+          func: script.run as () => void,
+          args: script.args,
+          injectImmediately: script.isImmediate,
+        }
+  );
+  if (injection?.error) {
+    throw injection.error;
+  }
+  return injection?.result;
+}
+
+// The arguments only enter the code as JSON, so that no part of them can be read as code
 const toCode = (value: object): string =>
   JSON.stringify(value)
     .replaceAll("\u2028", "\\u2028")
     .replaceAll("\u2029", "\\u2029");
 
 /**
- * Creates the code of a call to the page agent. The argument only enters it as JSON, so that
- * no part of it can be read as code.
+ * Adds a style sheet to a page
+ * @returns A Promise that resolves with what takes it away
  */
-export function createAgentCall(
-  method: keyof PageAgent,
-  argument: object,
-  deadline = Infinity
-): string {
-  return `typeof browserControlPageAgent === "undefined" || Date.now() > ${deadline} ? null : browserControlPageAgent.${method}(${toCode(argument)})`;
+export async function insertStyles(
+  { tabId, frameId }: PageFrame,
+  code: string
+): Promise<() => Promise<void>> {
+  if (frameId === 0) {
+    const details = {
+      code,
+      cssOrigin: "author",
+      runAt: "document_start",
+    } as const;
+    await browser.tabs.insertCSS(tabId, details);
+    return () => browser.tabs.removeCSS(tabId, details);
+  }
+  const injection = {
+    target: { tabId, frameIds: [frameId] },
+    css: code,
+    origin: "AUTHOR",
+  } as const;
+  const { scripting } = browser;
+  await scripting.insertCSS(injection as any);
+  return () => scripting.removeCSS(injection as any);
 }
 
 export function getValue<T>(

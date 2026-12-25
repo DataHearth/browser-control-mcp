@@ -2,7 +2,7 @@
  * Copies to a page the rules for :hover of its style sheets that come from other sites. Firefox
  * does not let the page agent read them, but an extension may load them again.
  */
-import { executeScript, type PageFrame } from "./agent-calls";
+import { executeFunction, insertStyles, type PageFrame } from "./agent-calls";
 import { splitForCopy } from "./hover-selectors";
 import type { UnreadSheet, UnreadStyles } from "./page-agent-types";
 import { checkUrlToLoad, getHostPattern } from "./url-policy";
@@ -55,16 +55,10 @@ export async function copyHoverStyles(
   // Together, so that the last sheet of the page still wins
   const code = copies.map(({ code }) => code).join("");
   if (code && (await isShowing(frame, attribute))) {
-    const details = {
-      code,
-      cssOrigin: "author",
-      runAt: "document_start",
-      ...(frameId !== 0 && { frameId, matchAboutBlank: true }),
-    } as const;
-    await browser.tabs.insertCSS(tabId, details);
+    const remove = await insertStyles(frame, code);
     // insertCSS takes a tab, not a document: another page may have come between the two
     if (!(await isShowing(frame, attribute))) {
-      await browser.tabs.removeCSS(tabId, details);
+      await remove();
     }
   }
   const hosts = sheets
@@ -79,10 +73,12 @@ async function isShowing(
   attribute: string
 ): Promise<boolean> {
   try {
-    const [found] = await executeScript(frame, {
-      code: `typeof browserControlPageAgent === "undefined" ? "" : browserControlPageAgent.hoverAttribute`,
-      runAt: "document_start",
-    });
+    const found = await executeFunction(
+      frame,
+      () => (globalThis as any).browserControlPageAgent?.hoverAttribute,
+      [],
+      true
+    );
     return found === attribute;
   } catch {
     return false;

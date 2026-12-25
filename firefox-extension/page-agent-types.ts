@@ -84,7 +84,15 @@ export interface FrameInfo {
 }
 
 // Where points of a frame are in the page that holds it
-export type FramePlace = { points: Point[] } | { obstacle: string };
+export type FramePlace =
+  | {
+      points: Point[];
+      // What the page that holds an isolated frame does not let it do
+      forbidden: FrameRight[];
+    }
+  | { obstacle: string };
+
+export type FrameRight = "popups" | "forms";
 
 // A style sheet whose rules Firefox does not give to scripts: it comes from another site
 export interface UnreadSheet {
@@ -168,6 +176,10 @@ export interface PageAgent {
   readPage(options: ReadPageOptions): PageAgentResult<PageSnapshot>;
   // Nothing for an element that is not a frame
   findFrame(options: ElementOptions): PageAgentResult<FrameInfo | undefined>;
+  // Nothing when the point is on no frame, or on its border
+  frameAt(
+    options: { expectedOrigin: string } & Point
+  ): PageAgentResult<(FrameInfo & { point: Point }) | undefined>;
   // The page that holds this one, 0 for the page of the tab
   findParent(options: {
     expectedOrigin: string;

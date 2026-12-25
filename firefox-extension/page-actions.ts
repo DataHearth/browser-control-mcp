@@ -13,9 +13,20 @@ import type {
   TypeTextServerMessage,
   UploadFilesServerMessage,
 } from "@browser-control-mcp/common";
-import { callPageAgent, getValue, injectPageAgent } from "./agent-calls";
+import {
+  callPageAgent,
+  getValue,
+  injectPageAgent,
+  type PageFrame,
+} from "./agent-calls";
 import { isDomainInDenyList } from "./extension-config";
-import { findObstacle, frameIdOf, type ReachedPage, reachPage } from "./frames";
+import {
+  findObstacle,
+  findPointed,
+  frameIdOf,
+  type ReachedPage,
+  reachPage,
+} from "./frames";
 import { copyHoverStyles } from "./hover-styles";
 import { ClosedTabError, getPageState, waitForNavigation } from "./navigation";
 import { expectLateTab, openForPage, takeLateTabs } from "./new-tabs";
@@ -23,6 +34,7 @@ import { addOwnTab, checkOwnTab } from "./own-tabs";
 import type {
   ActionResult,
   ElementState,
+  FrameRight,
   MouseTarget,
   PageAgent,
   PageAgentResult,
@@ -78,18 +90,20 @@ export async function performAction(
   request: ActionServerMessage
 ): Promise<ActionOutcome> {
   const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
-  const { page, allowSecretFields } = await prepare(
+  const { page, targets, allowSecretFields } = await prepare(
     request.tabId,
-    refsOf(request),
+    targetsOf(request),
     deadline
   );
+  // As the page that holds them knows them
+  const [first, second] = targets as MouseTarget[];
   const { origin: expectedOrigin } = page;
 
   switch (request.cmd) {
     case "click-element":
     case "click-with-modifiers": {
-      const { target, button, count } = request;
-      const options = { expectedOrigin, target, button };
+      const { button, count } = request;
+      const options = { expectedOrigin, target: first, button };
       const info = await inspectTarget(page, options, deadline);
       return act(
         page,
@@ -106,14 +120,12 @@ export async function performAction(
       );
     }
     case "hover-element": {
-      const { target } = request;
-      await checkPointed(page, [target], deadline);
-      return act(page, "hover", { expectedOrigin, target });
+      await checkPointed(page, [first], deadline);
+      return act(page, "hover", { expectedOrigin, target: first });
     }
     case "drag-element": {
-      const { from, to } = request;
-      await checkPointed(page, [from, to], deadline);
-      return act(page, "drag", { expectedOrigin, from, to });
+      await checkPointed(page, [first, second], deadline);
+      return act(page, "drag", { expectedOrigin, from: first, to: second });
     }
     case "press-key": {
       const { ref, key, modifiers, repeat } = request;
@@ -153,21 +165,18 @@ export async function performAction(
   }
 }
 
-function refsOf(request: ActionServerMessage): (string | undefined)[] {
-  const refOf = (target: MouseTarget) =>
-    "ref" in target ? target.ref : undefined;
+type Target = MouseTarget | { ref: string | undefined };
+
+function targetsOf(request: ActionServerMessage): Target[] {
   switch (request.cmd) {
     case "click-element":
     case "click-with-modifiers":
     case "hover-element":
-      return [refOf(request.target)];
+      return [request.target];
     case "drag-element":
-      return [request.from, request.to].map(
-        // A point is always one of the page of the tab
-        (target) => refOf(target) ?? ""
-      );
+      return [request.from, request.to];
     default:
-      return [request.ref];
+      return [{ ref: request.ref }];
   }
 }
 
@@ -178,7 +187,11 @@ export async function checkUpload(
   request: CheckUploadServerMessage
 ): Promise<void> {
   const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
-  const { page } = await prepare(request.tabId, [request.ref], deadline);
+  const { page } = await prepare(
+    request.tabId,
+    [{ ref: request.ref }],
+    deadline
+  );
   await inspectUpload(page, request, deadline);
 }
 
@@ -213,30 +226,56 @@ export async function scrollPage({
     throw new Error("amount only applies with direction");
   }
   const deadline = Date.now() + PREPARATION_TIMEOUT_MS;
-  const { page } = await prepare(tabId, [ref], deadline);
+  const { page } = await prepare(tabId, [{ ref }], deadline);
   const options = { expectedOrigin: page.origin, ref, direction, amount };
   return ask(page, "scroll", options, deadline);
 }
 
-// Finds the page that holds the elements, checks its access and makes its agent ready
-async function prepare(
+/**
+ * Finds the page that holds the targets, checks its access and makes its agent ready
+ * @returns A Promise that resolves with the targets as this page knows them
+ */
+async function prepare<T extends Target>(
   tabId: number,
-  refs: (string | undefined)[],
+  targets: T[],
   deadline: number
-): Promise<{ page: ReachedPage; allowSecretFields: boolean }> {
+): Promise<{ page: ReachedPage; targets: T[]; allowSecretFields: boolean }> {
   checkOwnTab(tabId, "acted on");
   const tabPage = await reachPage({ tabId, frameId: 0 });
-  const frame = { tabId, frameId: frameIdOf(refs) };
+  const located: { frame: PageFrame | ReachedPage; target: T }[] = [];
+  for (const target of targets) {
+    if ("x" in target) {
+      const { page, point } = await answerInTime(
+        tabId,
+        findPointed(tabPage, target, deadline),
+        deadline
+      );
+      located.push({ frame: page, target: { ...target, ...point } });
+    } else {
+      const frame = { tabId, frameId: frameIdOf(target.ref) };
+      located.push({ frame, target });
+    }
+  }
+  const [{ frame }, ...others] = located;
+  if (others.some((other) => other.frame.frameId !== frame.frameId)) {
+    throw new Error(
+      "These elements are in different frames of the page: both ends must be in the same one"
+    );
+  }
   const page =
     frame.frameId === 0
       ? tabPage
       : await answerInTime(tabId, reachPage(frame), deadline);
   await answerInTime(tabId, injectPageAgent(page), deadline);
   // Users test their own applications there
-  const allowSecretFields = [tabPage, page].every(({ origin }) =>
-    isLoopbackHost(new URL(origin).hostname)
+  const allowSecretFields = [tabPage, page].every(({ site }) =>
+    isLoopbackHost(new URL(site).hostname)
   );
-  return { page, allowSecretFields };
+  return {
+    page,
+    targets: located.map(({ target }) => target),
+    allowSecretFields,
+  };
 }
 
 type Value<M extends keyof PageAgent> =
@@ -280,6 +319,11 @@ async function checkPointed(
   }
 }
 
+interface InspectedTarget extends TargetInfo {
+  // What the pages around its frame do not let it do
+  forbidden?: FrameRight[];
+}
+
 /**
  * Inspects the target of an action, and checks that the pages around its frame let the user reach
  * it. The frame can be out of their visible part: scrolling to the element inside also scrolls
@@ -289,17 +333,26 @@ async function inspect(
   page: ReachedPage,
   options: Parameters<PageAgent["inspectTarget"]>[0],
   deadline: number
-): Promise<TargetInfo> {
+): Promise<InspectedTarget> {
   const { tabId, origin: expectedOrigin } = page;
-  for (let hasScrolled = false; ; hasScrolled = true) {
+  // What is at a point moves with the page
+  const mayScroll = ![
+    ...("target" in options ? [options.target] : []),
+    ...("pointedTargets" in options ? options.pointedTargets : []),
+  ].some((target) => "x" in target);
+  for (let hasScrolled = !mayScroll; ; hasScrolled = true) {
     const target = await ask(page, "inspectTarget", options, deadline);
     const { ref, points = [] } = target;
-    const obstacle =
-      page.frameId === 0
-        ? undefined
-        : await answerInTime(tabId, findObstacle(page, points), deadline);
-    if (obstacle === undefined) {
+    if (page.frameId === 0) {
       return target;
+    }
+    const { obstacle, forbidden } = await answerInTime(
+      tabId,
+      findObstacle(page, points),
+      deadline
+    );
+    if (obstacle === undefined) {
+      return { ...target, forbidden };
     }
     if (hasScrolled) {
       throw new Error(obstacle);
@@ -317,7 +370,7 @@ async function inspectTarget(
   page: ReachedPage,
   options: Parameters<PageAgent["inspectTarget"]>[0],
   deadline: number
-): Promise<TargetInfo> {
+): Promise<InspectedTarget> {
   const target = await inspect(page, options, deadline);
   if (target.targetUrl !== undefined) {
     await checkUrlToLoad(target.targetUrl).catch((error: Error) => {
@@ -333,7 +386,7 @@ async function act<M extends ActionMethod>(
   frame: ReachedPage,
   method: M,
   options: Parameters<PageAgent[M]>[0],
-  target?: TargetInfo
+  target?: InspectedTarget
 ): Promise<ActionOutcome> {
   const { tabId } = frame;
   const isInFrame = frame.frameId !== 0;
@@ -428,7 +481,14 @@ async function act<M extends ActionMethod>(
   const isStill = isSamePage && page.isComplete;
   const followsInFrame =
     isInFrame && isStill && target?.targetUrl !== undefined && !answer.newTab;
-  if (opensTabs && isSamePage && !hasNewTab && !answer.newTab) {
+  const { forbidden = [] } = target ?? {};
+  if (
+    opensTabs &&
+    isSamePage &&
+    !hasNewTab &&
+    !answer.newTab &&
+    forbidden.length === 0
+  ) {
     expectLateTab(tabId, frame);
   }
   const state =
@@ -441,12 +501,18 @@ async function act<M extends ActionMethod>(
   // One that Firefox let the page open may not say where it comes from
   const opened =
     newTab && isSamePage && !hasFrameMoved && !hasNewTab
-      ? newTab.hasName && !newTab.isForm && hasOtherLoad
+      ? forbidden.includes("popups") ||
+        (newTab.isForm && forbidden.includes("forms"))
         ? {
-            note: "The link goes to a tab that has a name, and another tab started to load at that time: it is probably that one, so no new tab was opened. See the list of open tabs.",
-            unopenedUrl: newTab.url,
+            note: "The page around that frame does not let it open such a tab outside of its isolation, so none was opened.",
+            unopenedUrl: newTab.isForm ? undefined : newTab.url,
           }
-        : await openForPage(frame, newTab)
+        : newTab.hasName && !newTab.isForm && hasOtherLoad
+          ? {
+              note: "The link goes to a tab that has a name, and another tab started to load at that time: it is probably that one, so no new tab was opened. See the list of open tabs.",
+              unopenedUrl: newTab.url,
+            }
+          : await openForPage(frame, newTab)
       : undefined;
   if (opened || hasFrameMoved) {
     expectLateTab(tabId);

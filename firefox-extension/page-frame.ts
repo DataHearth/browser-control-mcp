@@ -2,7 +2,12 @@
  * What the page knows of the frames that it holds, and of the page that holds it, for the page
  * agent
  */
-import type { FrameInfo, FramePlace, Point } from "./page-agent-types";
+import type {
+  FrameInfo,
+  FramePlace,
+  FrameRight,
+  Point,
+} from "./page-agent-types";
 import { elementAt } from "./page-mouse";
 import {
   checkEnabled,
@@ -24,6 +29,10 @@ export function findFrame({ ref }: { ref?: string }): FrameInfo | undefined {
     return undefined;
   }
   checkShown(element);
+  return describeFrame(element, frameId);
+}
+
+function describeFrame(element: Element, frameId: number): FrameInfo {
   knownFrames.set(frameId, new WeakRef(element));
   const { src, data } = element as Partial<
     HTMLIFrameElement & HTMLObjectElement
@@ -32,6 +41,59 @@ export function findFrame({ ref }: { ref?: string }): FrameInfo | undefined {
     frameId,
     url: element.hasAttribute("srcdoc") ? undefined : src || data || undefined,
   };
+}
+
+/**
+ * Finds the frame that is at a point, and that point in the page that it holds
+ */
+export function frameAt(
+  point: Point
+): (FrameInfo & { point: Point }) | undefined {
+  const frame = isInView(point) ? elementAt(point) : null;
+  const frameId =
+    frame && isFrame(frame) ? browser.runtime.getFrameId(frame) : -1;
+  if (!frame || frameId < 0) {
+    return undefined;
+  }
+  checkStraight(frame);
+  const { start, scale } = layOut(frame as HTMLElement);
+  const inside = {
+    x: (point.x - start.x) / scale.x,
+    y: (point.y - start.y) / scale.y,
+  };
+  const { paddingLeft, paddingRight, paddingTop, paddingBottom } =
+    getComputedStyle(frame);
+  const width =
+    frame.clientWidth - lengthOf(paddingLeft) - lengthOf(paddingRight);
+  const height =
+    frame.clientHeight - lengthOf(paddingTop) - lengthOf(paddingBottom);
+  const isInside =
+    inside.x >= 0 && inside.y >= 0 && inside.x < width && inside.y < height;
+  return isInside
+    ? { ...describeFrame(frame, frameId), point: inside }
+    : undefined;
+}
+
+// Else, what is at a point of the page would not be what the user sees there
+function checkStraight(frame: Element): void {
+  if (pathOf(frame).some(isTurned)) {
+    throw new Error(
+      `The page shows that frame turned or mirrored, so it cannot be told what the user sees at a point of it, and the mouse cannot act there: ${lineOf(frame)}`
+    );
+  }
+}
+
+function isTurned(element: Element): boolean {
+  const { offsetPath, rotate, scale, transform } = getComputedStyle(element);
+  const isPlain = (value: string | undefined) => !value || value === "none";
+  if (!isPlain(rotate) || !isPlain(offsetPath) || scale?.includes("-")) {
+    return true;
+  }
+  if (isPlain(transform)) {
+    return false;
+  }
+  const { a, b, c, d, is2D } = new DOMMatrix(transform);
+  return !is2D || b !== 0 || c !== 0 || a <= 0 || d <= 0;
 }
 
 export const findParent = (): { frameId: number } => ({
@@ -61,6 +123,9 @@ export function placeFrame({
   ) {
     throw createHiddenError();
   }
+  if (points.length > 0) {
+    checkStraight(frame);
+  }
   const toPage = placeIn(frame as HTMLElement);
   const placed = points.map(toPage);
   for (const point of placed) {
@@ -77,7 +142,21 @@ export function placeFrame({
       };
     }
   }
-  return { points: placed };
+  return { points: placed, forbidden: findForbidden(frame) };
+}
+
+function findForbidden(frame: Element): FrameRight[] {
+  const { sandbox } = frame as Partial<HTMLIFrameElement>;
+  if (!sandbox || !frame.hasAttribute("sandbox")) {
+    return [];
+  }
+  const allows = (right: string) => sandbox.contains(`allow-${right}`);
+  // A tab that the extension opens is never isolated itself
+  const allowsTabs = allows("popups") && allows("popups-to-escape-sandbox");
+  return [
+    ...(allowsTabs ? [] : (["popups"] as const)),
+    ...(allows("forms") ? [] : (["forms"] as const)),
+  ];
 }
 
 const isInView = ({ x, y }: Point): boolean =>
@@ -85,14 +164,25 @@ const isInView = ({ x, y }: Point): boolean =>
 
 // A frame can have a border and a padding, and be shown larger or smaller
 function placeIn(frame: HTMLElement): (point: Point) => Point {
+  const { start, scale } = layOut(frame);
+  return ({ x, y }) => ({
+    x: start.x + x * scale.x,
+    y: start.y + y * scale.y,
+  });
+}
+
+const lengthOf = (style: string): number => parseFloat(style) || 0;
+
+function layOut(frame: HTMLElement): { start: Point; scale: Point } {
   const { left, top, width, height } = frame.getBoundingClientRect();
   const { paddingLeft, paddingTop } = getComputedStyle(frame);
   const scaleX = width / frame.offsetWidth || 1;
   const scaleY = height / frame.offsetHeight || 1;
-  const startX = frame.clientLeft + (parseFloat(paddingLeft) || 0);
-  const startY = frame.clientTop + (parseFloat(paddingTop) || 0);
-  return ({ x, y }) => ({
-    x: left + (startX + x) * scaleX,
-    y: top + (startY + y) * scaleY,
-  });
+  return {
+    start: {
+      x: left + (frame.clientLeft + lengthOf(paddingLeft)) * scaleX,
+      y: top + (frame.clientTop + lengthOf(paddingTop)) * scaleY,
+    },
+    scale: { x: scaleX, y: scaleY },
+  };
 }

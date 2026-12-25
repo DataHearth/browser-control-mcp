@@ -195,7 +195,8 @@ beforeEach(() => {
     upload: jest.fn((_) => ok({ element: "file filled" })),
     describeElement: jest.fn((_) => ok({})),
     findParent: jest.fn((_) => ok({ frameId: 0 })),
-    placeFrame: jest.fn((_) => ok({ points: [] })),
+    frameAt: jest.fn((_) => ({ ok: true })),
+    placeFrame: jest.fn((_) => ok({ points: [], forbidden: [] })),
     scroll: jest.fn((_) =>
       ok({ scrollX: 0, scrollY: 5, maxScrollX: 0, maxScrollY: 9 })
     ),
@@ -511,7 +512,7 @@ describe("the effect of an action", () => {
     async (result) => {
       const run = tabs.executeScript.getMockImplementation()!;
       tabs.executeScript.mockImplementation(async (tabId, details) => {
-        if (!details.code?.includes(".click(")) {
+        if (!details.code?.includes('["click",')) {
           return run(tabId, details);
         }
         load("https://example.com/next", "Next");
@@ -531,7 +532,7 @@ describe("the effect of an action", () => {
   it("is a failure when Firefox refuses the script", async () => {
     const run = tabs.executeScript.getMockImplementation()!;
     tabs.executeScript.mockImplementation((tabId, details) =>
-      details.code?.includes(".click(")
+      details.code?.includes('["click",')
         ? Promise.reject(new Error("Missing host permission for the tab"))
         : run(tabId, details)
     );
@@ -574,7 +575,7 @@ describe("the effect of an action", () => {
     async (result) => {
       const run = tabs.executeScript.getMockImplementation()!;
       tabs.executeScript.mockImplementation(async (tabId, details) => {
-        if (!details.code?.includes(".click(")) {
+        if (!details.code?.includes('["click",')) {
           return run(tabId, details);
         }
         closeTab();
@@ -760,7 +761,8 @@ describe("a tab that Firefox did not let the page open", () => {
     const url = "https://example.com:8443/b";
     const blockedTab = { url, isBackground: false, ...opener };
     agent.describeElement.mockReturnValue(ok({ element: "x", blockedTab }));
-    await sendAndWait(click);
+    const { openedTabs: opened } = await sendAndWait(click);
+    expect(opened).toEqual([expect.objectContaining({ url })]);
     expect(tabs.create).toHaveBeenCalledWith(
       expect.objectContaining({ active: true })
     );
@@ -810,7 +812,7 @@ describe("in a frame", () => {
     const run = tabs.executeScript.getMockImplementation()!;
     tabs.executeScript.mockImplementation(async (tabId, details) => {
       const { file, code = "", frameId = 0 } = details;
-      const method = /PageAgent\.(\w+)\(/.exec(code)?.[1];
+      const method = /\(\.\.\.\["(\w+)",/.exec(code)?.[1];
       calls.push(`${frameId} ${method ?? (file ? "inject" : "origin")}`);
       return method || file ? run(tabId, details) : [origin];
     });
@@ -907,6 +909,43 @@ describe("in a frame", () => {
     expect(await isAllowed({ ...type, ref })).toBe(false);
   });
 
+  it("goes by the site around for an isolated frame that it wrote", async () => {
+    const run = tabs.executeScript.getMockImplementation()!;
+    tabs.executeScript.mockImplementation(async (tabId, details) =>
+      /getFrameId/.test(details.code) ? [0] : run(tabId, details)
+    );
+    origin = "about:srcdoc";
+    const isAllowed = async () => {
+      await sendAndWait({ ...type, ref });
+      const { allowSecretFields, expectedOrigin } =
+        agent.typeText.mock.lastCall![0];
+      expect(expectedOrigin).toBe(origin);
+      return allowSecretFields;
+    };
+    expect(await isAllowed()).toBe(false);
+    openTabs.get(TAB_ID)!.url = "http://localhost:3000/";
+    expect(await isAllowed()).toBe(true);
+  });
+
+  it("opens no late tab that the page around forbids", async () => {
+    followLateTabs();
+    const listener = runtime.onMessage.addListener.mock.lastCall![0];
+    const url = `${SITE}/late`;
+    tabs.create.mockReset().mockResolvedValue({ id: 30 });
+    for (const forbidden of [["popups"], []]) {
+      agent.placeFrame.mockReturnValue(ok({ points: [], forbidden }));
+      await sendAndWait(inFrame);
+      const newTab = { url, isBackground: false, from: url };
+      listener(
+        { type: "blocked-tab", newTab },
+        { id: runtime.id, tab: { id: TAB_ID, active: true }, frameId: FRAME_ID }
+      );
+      await jest.advanceTimersByTimeAsync(300);
+      expect(tabs.create).toHaveBeenCalledTimes(forbidden.length ? 0 : 1);
+    }
+    removeOwnTab(30);
+  });
+
   it("tells that the frame went to another page", async () => {
     const targetUrl = `${SITE}/next`;
     agent.inspectTarget.mockReturnValue(ok({ ref, element: "a", targetUrl }));
@@ -926,8 +965,78 @@ describe("in a frame", () => {
         /same one/
       );
     }
-    expect(calls).toEqual([]);
+    expect(agent.drag).not.toHaveBeenCalled();
   });
+
+  describe("at a point", () => {
+    const point = { x: 100, y: 200 };
+    const inside = { x: 10, y: 20 };
+    const found = { frameId: FRAME_ID, url: `${SITE}/form`, point: inside };
+
+    beforeEach(() => {
+      agent.frameAt.mockReturnValueOnce(ok(found));
+    });
+
+    it("clicks what the frame has there", async () => {
+      await sendAndWait({ ...click, target: point });
+      expect(agent.frameAt.mock.calls).toEqual([
+        [{ expectedOrigin: "https://example.com:8443", ...point }],
+        [{ expectedOrigin: SITE, ...inside }],
+      ]);
+      expect(agent.click).toHaveBeenCalledWith(
+        expect.objectContaining({ expectedOrigin: SITE, target: inside })
+      );
+    });
+
+    it("drags between two points, or to an element", async () => {
+      agent.frameAt.mockReturnValueOnce({ ok: true });
+      agent.frameAt.mockReturnValueOnce(ok(found));
+      await sendAndWait({ ...drag, from: point, to: point });
+      const ends = { from: inside, to: inside };
+      expect(agent.drag.mock.lastCall![0]).toMatchObject(ends);
+      agent.frameAt.mockReturnValueOnce(ok(found));
+      await sendAndWait({ ...drag, from: point, to: { ref } });
+      expect(agent.drag.mock.lastCall![0].to).toEqual({ ref });
+    });
+
+    it("never scrolls, which would put something else there", async () => {
+      agent.placeFrame.mockReturnValue(ok({ obstacle: "Covered" }));
+      await expect(sendAndWait({ ...click, target: point })).rejects.toThrow(
+        "Covered"
+      );
+      expect(agent.scroll).not.toHaveBeenCalled();
+    });
+
+    it("needs the access to the site of the frame", async () => {
+      permissions.contains.mockImplementation(
+        async ({ origins }) => origins[0] !== `${SITE}/*`
+      );
+      await expect(sendAndWait({ ...click, target: point })).rejects.toThrow(
+        /not yet granted/
+      );
+      expect(calls).toEqual(["0 inject", "0 frameAt"]);
+    });
+  });
+
+  it.each([
+    [["popups"], false, false],
+    [["forms"], false, true],
+    [["forms"], true, false],
+  ])(
+    "opens no tab that the page around forbids: %j %j",
+    async (forbidden, isForm, isOpened) => {
+      agent.placeFrame.mockReturnValue(ok({ points: [], forbidden }));
+      const url = `${SITE}/new`;
+      const newTab = { url, isBackground: false, from: url, isForm };
+      agent.click.mockReturnValue(ok({ ref, element: "a", newTab }));
+      tabs.create.mockResolvedValue({ id: 30 });
+      const done = await sendAndWait(inFrame);
+      expect(done.openedTabs).toHaveLength(isOpened ? 1 : 0);
+      expect(/does not let it open such a tab/.test(done.note)).toBe(!isOpened);
+      expect(done.unopenedUrl).toBe(isOpened || isForm ? undefined : url);
+      removeOwnTab(30);
+    }
+  );
 });
 
 describe("the pointer", () => {

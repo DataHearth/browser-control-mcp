@@ -18,10 +18,11 @@ import type {
 import { click, hover, inspectClick } from "./page-click";
 import { drag, locateEnds } from "./page-drag";
 import { selectOptions, typeText } from "./page-fields";
-import { findFrame, findParent, placeFrame } from "./page-frame";
+import { findFrame, findParent, frameAt, placeFrame } from "./page-frame";
 import { inspectKey, pressKey } from "./page-keys";
 import { ATTRIBUTE } from "./page-hover";
 import { followPage, locate } from "./page-mouse";
+import { pageOrigin } from "./page-origin";
 import { takeBlockedTab } from "./page-popups";
 import { scroll } from "./page-scroll";
 import { getElement, watchDeparture } from "./page-target";
@@ -120,11 +121,6 @@ function start({ expectedOrigin }: Origin): void {
   followPage();
 }
 
-// A frame without an address is a page of the site that made it. A sandboxed one belongs to no
-// site for its scripts, but its address still tells who wrote it.
-const pageOrigin = (): string =>
-  /^https?:$/.test(location.protocol) ? location.origin : self.origin;
-
 const createFailure = (error: unknown): PageAgentResult<never> => ({
   ok: false,
   error: error instanceof Error ? error.message : String(error),
@@ -174,6 +170,7 @@ if (!Object.hasOwn(globalThis, GLOBAL_NAME)) {
     hoverAttribute: ATTRIBUTE,
     readPage: asMethod(readPage),
     findFrame: asMethod(findFrame),
+    frameAt: asMethod(frameAt),
     findParent: asMethod(findParent),
     placeFrame: asMethod(placeFrame),
     inspectTarget: asMethod((options) => {
