@@ -45,6 +45,7 @@ This is a monorepo with three main components:
 - `firefox-extension/page-actions.ts`: Mouse, typing, lists, keys, uploads and scrolling, seen from the background script: checks, then wait for the effect
 - `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
 - `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-paragraph.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
+- `mcp-server/page-batch.ts`: The tools that work in one tab, alone or as the steps of `run-page-actions`
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
 - `mcp-server/debugging-tools.ts`, `mcp-server/page-text.ts`: The three debugging tools, and the quoting of page text in the answers
 - `firefox-extension/debug-captures.ts`, `capture-log.ts`, `capture-consent.ts`: Captures of the console and of the requests: who may have them, when they end, what the toolbar button does
@@ -101,6 +102,7 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - Events run code of the page: check again after each one what the next step relies on
 - Events made by a script have few default actions: `page-keys.ts` does those of the keyboard itself, checked against real keys in Firefox. It never touches the clipboard
 - Firefox selects nothing for the events of a script: `page-paragraph.ts` does it for the third press of a triple click, checked against a real mouse
+- `run-page-actions` runs in the server, one message per step, so that no check of the extension can be skipped. Register a tool with `pageTools.register()` to allow it there, never `upload-page-files`: an approval of the batch must not cover the sending of files. A result that the assistant must read before it goes on sets `needsLook`
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
 - `waitForNavigation()` listens before the action starts. The element is then described again (`describeElement()`), since frameworks update the page after the events
 - The preparation shares one deadline, the effect has another: their sum must stay below `ACTION_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`, or an action happens after the server gave up

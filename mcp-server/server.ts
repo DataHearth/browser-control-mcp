@@ -9,6 +9,7 @@ import type {
 import { BrowserAPI } from "./browser-api";
 import { registerDebuggingTools } from "./debugging-tools";
 import { type FileToUpload, readFilesToUpload } from "./files-to-upload";
+import { type PageToolResult, PageTools } from "./page-batch";
 import { describeNavigation, describePage, quote } from "./page-text";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
@@ -19,6 +20,8 @@ const mcpServer = new McpServer({
   name: "BrowserControl",
   version: "1.5.3",
 });
+
+const pageTools = new PageTools(mcpServer);
 
 // Firefox itself refuses windows narrower than about 500 pixels, and gives that width instead
 const windowSize = z.number().int().min(200).max(7680);
@@ -72,7 +75,7 @@ mcpServer.tool(
   }
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "navigate-browser-tab",
   {
     description: `
@@ -107,6 +110,7 @@ mcpServer.registerTool(
           text: `${describeNavigation(action, tabId, result)} ${describePage(result)}`,
         },
       ],
+      needsLook: "the page changed",
     };
   }
 );
@@ -145,7 +149,7 @@ mcpServer.registerTool(
   }
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "read-page-elements",
   {
     description: `
@@ -181,6 +185,7 @@ mcpServer.registerTool(
           "Only to go on with a tree that was cut: the offset given by the previous call, with the same tabId, filter and ref"
         ),
     },
+    onlyLooks: true,
     annotations: {
       title: "Read page elements",
       readOnlyHint: true,
@@ -269,7 +274,7 @@ function getMouseTarget({
 const MOUSE_TARGET_RULES = `Prefer references. Coordinates are for what has none, such as a drawing in a canvas: they are CSS pixels from the top left corner of the visible part of the page, as in an unscaled image of capture-tab-screenshot.
     From a point of a scaled image, divide by its scale; from an image of a region, then add the x and y of that region. Take a new screenshot after the page scrolled or changed.`;
 
-mcpServer.registerTool(
+pageTools.register(
   "click-page-element",
   {
     description: `
@@ -321,7 +326,7 @@ mcpServer.registerTool(
   }
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "hover-page-element",
   {
     description: `
@@ -351,7 +356,7 @@ mcpServer.registerTool(
     )
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "drag-page-element",
   {
     description: `
@@ -386,7 +391,7 @@ mcpServer.registerTool(
     )
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "type-in-page-element",
   {
     description: `
@@ -422,7 +427,7 @@ mcpServer.registerTool(
     )
 );
 
-mcpServer.registerTool(
+pageTools.register(
   "select-page-options",
   {
     description: `
@@ -478,7 +483,7 @@ const NAMED_KEYS = [
 const isKey = (key: string): boolean =>
   NAMED_KEYS.includes(key) || /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u.test(key);
 
-mcpServer.registerTool(
+pageTools.register(
   "press-page-key",
   {
     description: `
@@ -586,7 +591,8 @@ mcpServer.registerTool(
       ({ name, type, size }) =>
         `${quote(name)} (${size} bytes, ${type || "unknown type"})`
     );
-    return describeAction(`Gave ${list.join(", ")} to`, done);
+    const { content } = describeAction(`Gave ${list.join(", ")} to`, done);
+    return { content };
   }
 );
 
@@ -600,7 +606,7 @@ function describeAction(
     openedTabs,
     unopenedUrl,
   }: ActionDoneExtensionMessage
-) {
+): PageToolResult {
   const lines = [`${action} ${element ?? "the element"}`];
   if (note) {
     lines.push(note);
@@ -639,10 +645,17 @@ function describeAction(
   if (page) {
     lines.push(describePage(page));
   }
-  return { content: [{ type: "text" as const, text: lines.join("\n") }] };
+  return {
+    content: [{ type: "text", text: lines.join("\n") }],
+    needsLook: !page
+      ? "the tab was closed"
+      : page.hasMoved || !page.isComplete || page.isErrorPage
+        ? "the page changed"
+        : note && "the extension made a remark",
+  };
 }
 
-mcpServer.registerTool(
+pageTools.register(
   "scroll-page",
   {
     description: `
@@ -669,6 +682,7 @@ mcpServer.registerTool(
           "Distance in CSS pixels, only with a direction. By default, a little less than what is visible"
         ),
     },
+    onlyLooks: true,
     annotations: {
       title: "Scroll page",
       readOnlyHint: false,
@@ -904,9 +918,10 @@ mcpServer.tool(
   }
 );
 
-mcpServer.tool(
+pageTools.register(
   "capture-tab-screenshot",
-  `
+  {
+    description: `
     Capture a screenshot of the visible area of a browser tab, by tab ID.
     The user must authorize each tab by clicking the extension's toolbar button while that tab is open.
     If the tab is not authorized, this tool returns an error explaining what to ask the user to do; relay that
@@ -914,40 +929,42 @@ mcpServer.tool(
     Capturing brings the tab to the foreground momentarily.
     Use region to capture only a part of what is visible.
   `,
-  {
-    tabId: z.number(),
-    format: z
-      .enum(["jpeg", "png"])
-      .default("jpeg")
-      .describe(
-        "Use png only when exact pixel fidelity matters, as it is much larger"
-      ),
-    quality: z
-      .number()
-      .int()
-      .min(10)
-      .max(100)
-      .default(70)
-      .describe("JPEG quality, ignored for png"),
-    scale: z
-      .number()
-      .min(0.1)
-      .max(2)
-      .default(1)
-      .describe(
-        "Image scale relative to CSS pixels, lower values produce smaller images"
-      ),
-    region: z
-      .object({
-        x: z.number().min(0),
-        y: z.number().min(0),
-        width: z.number().min(1),
-        height: z.number().min(1),
-      })
-      .optional()
-      .describe(
-        "Part to capture, in CSS pixels from the top left corner of the visible area. What is out of view is left out"
-      ),
+    onlyLooks: true,
+    inputSchema: {
+      tabId: z.number(),
+      format: z
+        .enum(["jpeg", "png"])
+        .default("jpeg")
+        .describe(
+          "Use png only when exact pixel fidelity matters, as it is much larger"
+        ),
+      quality: z
+        .number()
+        .int()
+        .min(10)
+        .max(100)
+        .default(70)
+        .describe("JPEG quality, ignored for png"),
+      scale: z
+        .number()
+        .min(0.1)
+        .max(2)
+        .default(1)
+        .describe(
+          "Image scale relative to CSS pixels, lower values produce smaller images"
+        ),
+      region: z
+        .object({
+          x: z.number().min(0),
+          y: z.number().min(0),
+          width: z.number().min(1),
+          height: z.number().min(1),
+        })
+        .optional()
+        .describe(
+          "Part to capture, in CSS pixels from the top left corner of the visible area. What is out of view is left out"
+        ),
+    },
   },
   async ({ tabId, format, quality, scale, region }) => {
     const screenshot = await browserApi.captureScreenshot(
@@ -968,6 +985,8 @@ mcpServer.tool(
     };
   }
 );
+
+pageTools.registerBatch(ACTION_RULES);
 
 const browserApi = new BrowserAPI();
 registerDebuggingTools(mcpServer, browserApi);
