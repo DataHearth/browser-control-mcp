@@ -128,6 +128,15 @@ export interface TypeTextServerMessage extends ServerMessageBase {
   mode: "replace" | "append";
 }
 
+// Writes at the caret, or in place of the selection. Not a mode of "type-text": an extension that
+// does not know it yet would replace the whole text.
+export interface InsertTextServerMessage extends ServerMessageBase {
+  cmd: "insert-text";
+  tabId: number;
+  ref: string;
+  text: string;
+}
+
 export interface SelectOptionsServerMessage extends ServerMessageBase {
   cmd: "select-options";
   tabId: number;
@@ -247,6 +256,7 @@ export type ServerMessage =
   | HoverElementServerMessage
   | DragElementServerMessage
   | TypeTextServerMessage
+  | InsertTextServerMessage
   | SelectOptionsServerMessage
   | PressKeyServerMessage
   | CheckUploadServerMessage

@@ -223,7 +223,7 @@ const pressOf = (keys: string, repeat = 1): KeyPress => {
 const type = (
   selector: string,
   text: string,
-  options: { mode?: "append"; allowSecretFields?: boolean } = {}
+  options: { mode?: "append" | "insert"; allowSecretFields?: boolean } = {}
 ) =>
   agent().typeText({
     ...target(selector),
@@ -1548,6 +1548,46 @@ describe("actions of the page agent", () => {
       expect(get<HTMLInputElement>("#i").value).toBe("s3cr");
       expect(answer.note).toMatch(/Its content is hidden/);
       expect(JSON.stringify(answer)).not.toContain("s3c");
+    });
+  });
+
+  describe("typing at the caret", () => {
+    const insert = (selector: string, text: string) =>
+      type(selector, text, { mode: "insert" });
+
+    it.each([
+      ["in place of the selection", 4, 7, "one 2 three", 5],
+      ["at the caret", 3, 3, "one2 two three", 4],
+    ])("should write %s", (_, start, end, value, caret) => {
+      document.body.innerHTML = `<input value="one two three">`;
+      const input = get<HTMLInputElement>("input");
+      input.focus();
+      input.setSelectionRange(start, end);
+      const caretAtInput: (number | null)[] = [];
+      input.addEventListener("input", () =>
+        caretAtInput.push(input.selectionStart)
+      );
+      expect(valueOf(insert("input", "2")).note).toBeUndefined();
+      expect(input.value).toBe(value);
+      expect(caretAtInput).toEqual([caret]);
+      expect(input.selectionEnd).toBe(caret);
+    });
+
+    it("should keep what follows when the text is too long", () => {
+      document.body.innerHTML = `<input maxlength="6" value="abcd">`;
+      const input = get<HTMLInputElement>("input");
+      input.focus();
+      input.setSelectionRange(0, 1);
+      expect(valueOf(insert("input", "12345")).note).toMatch(/longer than/);
+      expect(input.value).toBe("123bcd");
+    });
+
+    it("should refuse without a caret in the field", () => {
+      document.body.innerHTML = `<input value="a"><input type="email" value="b">`;
+      expect(errorOf(insert("input", "x"))).toMatch(/caret is not in/);
+      get<HTMLElement>("[type=email]").focus();
+      expect(errorOf(insert("[type=email]", "x"))).toMatch(/does not tell/);
+      expect(get<HTMLInputElement>("input").value).toBe("a");
     });
   });
 

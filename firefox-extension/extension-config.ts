@@ -204,6 +204,7 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "hover-element": "hover-page-element",
   "drag-element": "drag-page-element",
   "type-text": "type-in-page-element",
+  "insert-text": "type-in-page-element",
   "select-options": "select-page-options",
   "press-key": "press-page-key",
   "check-upload": "upload-page-files",

@@ -51,6 +51,12 @@ const type = {
   text: "My text",
   mode: "replace",
 } as const;
+const insert = {
+  cmd: "insert-text",
+  tabId: TAB_ID,
+  ref: "a-1",
+  text: "My text",
+} as const;
 const select = {
   cmd: "select-options" as const,
   tabId: TAB_ID,
@@ -83,6 +89,7 @@ const REQUESTS = [
   hover,
   drag,
   type,
+  insert,
   select,
   press,
   upload,

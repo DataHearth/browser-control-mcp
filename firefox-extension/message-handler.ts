@@ -127,6 +127,7 @@ export class MessageHandler {
       case "hover-element":
       case "drag-element":
       case "type-text":
+      case "insert-text":
       case "select-options":
       case "press-key":
       case "upload-files":

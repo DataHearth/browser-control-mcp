@@ -9,6 +9,7 @@ import type {
   ScrollPageServerMessage,
   SelectOptionsServerMessage,
   TypeTextServerMessage,
+  InsertTextServerMessage,
   UploadFilesServerMessage,
 } from "@browser-control-mcp/common";
 import { isDomainInDenyList } from "./extension-config";
@@ -42,6 +43,7 @@ type ActionServerMessage =
   | HoverElementServerMessage
   | DragElementServerMessage
   | TypeTextServerMessage
+  | InsertTextServerMessage
   | SelectOptionsServerMessage
   | PressKeyServerMessage
   | UploadFilesServerMessage;
@@ -110,11 +112,12 @@ export async function performAction(
       );
     }
     case "type-text":
+    case "insert-text":
       return act(tabId, "typeText", {
         expectedOrigin,
         ref: request.ref,
         text: request.text,
-        mode: request.mode,
+        mode: request.cmd === "insert-text" ? "insert" : request.mode,
         allowSecretFields,
       });
     case "select-options":

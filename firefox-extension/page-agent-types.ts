@@ -138,7 +138,7 @@ export interface PageAgent {
   typeText(
     options: ElementOptions & {
       text: string;
-      mode: "replace" | "append";
+      mode: "replace" | "append" | "insert";
       allowSecretFields: boolean;
     }
   ): PageAgentResult<ActionResult>;

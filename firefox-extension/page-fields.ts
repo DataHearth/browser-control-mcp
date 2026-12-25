@@ -19,6 +19,7 @@ import {
 import {
   clip,
   collapseSpaces,
+  focusedElement,
   hasSecretValue,
   isElement,
   MAX_OPTION_LENGTH,
@@ -46,6 +47,9 @@ const MAX_EDITOR_LINES = 2000;
 
 /* Text */
 
+// "insert" writes in place of the selection, or at the caret
+type TypingMode = "replace" | "append" | "insert";
+
 // The fields whose text the user types, with or without a format
 export const isTextControl = (element: Element): element is TextControl =>
   tagOf(element) === "textarea" ||
@@ -60,7 +64,7 @@ export function typeText({
   allowSecretFields,
 }: ElementOptions & {
   text: string;
-  mode: "replace" | "append";
+  mode: TypingMode;
   allowSecretFields: boolean;
 }): ActionResult {
   const requested = getElement(ref);
@@ -77,6 +81,9 @@ export function typeText({
     if (control) {
       checkFormat(control, newText, mode);
     }
+    if (mode === "insert") {
+      checkCaret(field, control, host);
+    }
   };
   const newText = text.replace(/\r\n?/g, "\n");
 
@@ -92,8 +99,35 @@ export function typeText({
     check();
     return control
       ? typeInControl(control, newText, mode)
-      : typeInEditor(field as HTMLElement, newText, mode);
+      : typeInEditor(
+          // The page may replace a paragraph whose text goes
+          (mode === "insert" ? host : field) as HTMLElement,
+          newText,
+          mode
+        );
   });
+}
+
+// The focus alone would put the caret at a place that nobody chose
+function checkCaret(
+  field: Element,
+  control: TextControl | null,
+  host: Element | null
+): void {
+  if (control && control.selectionStart === null) {
+    throw new Error(
+      'Firefox does not tell where the caret is in a field of that type. Use the mode "replace" or "append".'
+    );
+  }
+  const selection = getSelection();
+  const isInField = [selection?.anchorNode, selection?.focusNode].every(
+    (node) => field.contains(node ?? null)
+  );
+  if (focusedElement() !== (host ?? field) || !(control || isInField)) {
+    throw new Error(
+      "The caret is not in that element, so nothing was typed. First put it there with click-page-element, whose triple click selects a paragraph to replace, or move it with press-page-key."
+    );
+  }
 }
 
 export function editingHostOf(element: Element): HTMLElement | null {
@@ -159,7 +193,7 @@ export function checkWritable(field: Element): void {
 function checkFormat(
   { type, value }: TextControl,
   text: string,
-  mode: "replace" | "append"
+  mode: TypingMode
 ): void {
   if (type !== "textarea" && text.includes("\n")) {
     throw new Error(
@@ -201,24 +235,30 @@ function sanitize(type: string, value: string): string {
 function typeInControl(
   control: TextControl,
   text: string,
-  mode: "replace" | "append"
+  mode: TypingMode
 ): string | undefined {
   checkWritable(control);
   const { type, value: before } = control;
-  const wanted = mode === "append" ? before + text : text;
+  const [start, end] = {
+    replace: [0, before.length],
+    append: [before.length, before.length],
+    insert: [control.selectionStart ?? 0, control.selectionEnd ?? 0],
+  }[mode];
+  const insertAt = (added: string) =>
+    before.slice(0, start) + added + before.slice(end);
+  const wanted = insertAt(text);
   // The other types have no typing events: their value comes from a picker or a slider
   const isTyped = !Object.hasOwn(FORMATS, type) || type === "number";
   // The attribute has no effect on the types that take a format
   const limit = Object.hasOwn(FORMATS, type) ? -1 : control.maxLength;
   // As in a browser, a text that is already too long only stops growing
-  const value =
-    limit >= 0
-      ? wanted.slice(0, Math.max(limit, mode === "append" ? before.length : 0))
-      : wanted;
+  const room = limit - (before.length - (end - start));
+  const added = limit >= 0 ? text.slice(0, Math.max(room, 0)) : text;
+  const value = insertAt(added);
 
   if (mode === "replace") {
     control.select();
-  } else if (control.selectionStart !== null) {
+  } else if (mode === "append" && control.selectionStart !== null) {
     control.setSelectionRange(before.length, before.length);
   }
   const init: InputEventInit = {
@@ -234,6 +274,10 @@ function typeInControl(
     send(control, new InputEvent("beforeinput", { ...init, cancelable: true }))
   ) {
     control.value = value;
+    if (mode === "insert") {
+      const caret = start + added.length;
+      control.setSelectionRange(caret, caret);
+    }
     send(
       control,
       isTyped
@@ -309,21 +353,22 @@ export function edit(
 function typeInEditor(
   editor: HTMLElement,
   text: string,
-  mode: "replace" | "append"
+  mode: TypingMode
 ): string | undefined {
   checkWritable(editor);
   const before = editor.innerText;
   if (mode === "append") {
     getSelection()?.collapse(...edgeOf(editor, true));
-  } else {
+  } else if (mode === "replace") {
     getSelection()?.selectAllChildren(editor);
   }
+  const hasSelection = getSelection()?.isCollapsed === false;
 
   let isPrevented = false;
   const execute = (command: string, value?: string) => {
     isPrevented = !edit(command, value) || isPrevented;
   };
-  if (text === "" && mode === "replace") {
+  if (text === "" && (mode === "replace" || hasSelection)) {
     execute("delete");
   }
   for (const [index, line] of text.split("\n").entries()) {
@@ -341,8 +386,14 @@ function typeInEditor(
   // Editors add spaces and line breaks of their own
   const visible = (content: string) =>
     content.replace(/[\s\u200b\ufeff]+/g, "");
-  const wanted = mode === "append" ? before + text : text;
-  if (visible(editor.innerText) === visible(wanted)) {
+  const after = visible(editor.innerText);
+  const typed = visible(text);
+  const isDone =
+    mode === "insert"
+      ? after.includes(typed) &&
+        (hasSelection || after.length >= visible(before).length + typed.length)
+      : after === visible(mode === "append" ? before + text : text);
+  if (isDone) {
     return undefined;
   }
   return hasSecretValue(editor)

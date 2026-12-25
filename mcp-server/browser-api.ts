@@ -33,6 +33,7 @@ import type {
   TabNavigatedExtensionMessage,
   TabRequestsExtensionMessage,
   TypeTextServerMessage,
+  InsertTextServerMessage,
   UploadedFile,
   UploadFilesServerMessage,
   WindowResizedExtensionMessage,
@@ -98,6 +99,7 @@ type ActionServerMessage =
   | HoverElementServerMessage
   | DragElementServerMessage
   | TypeTextServerMessage
+  | InsertTextServerMessage
   | SelectOptionsServerMessage
   | PressKeyServerMessage
   | UploadFilesServerMessage;

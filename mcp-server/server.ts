@@ -282,7 +282,7 @@ pageTools.register(
     ${MOUSE_TARGET_RULES}
     ${ACTION_RULES}
     Links and forms only lead where navigate-browser-tab may go. Firefox usually blocks the new tabs and windows that a click opens: load a link of that kind with open-browser-tab.
-    A triple click selects the paragraph at that point, or all the text of a single-line field. press-page-key with Backspace then deletes it. A double click selects nothing.
+    A triple click selects the paragraph at that point, or all the text of a single-line field. type-in-page-element with the mode "insert" then replaces it, press-page-key with Backspace deletes it. A double click selects nothing.
     A right click only opens the menus that the page draws itself, never the one of Firefox.
     A click cannot choose files: use upload-page-files.
   `,
@@ -399,6 +399,7 @@ pageTools.register(
     ${ACTION_RULES}
     Typing never sends a form: use click-page-element or press-page-key for that.
     Passwords, one-time codes and payment details are refused, except on this computer (localhost): ask the user to fill in these fields.
+    With "insert", put the cursor in the field first: click-page-element places it or, with a triple click, selects a paragraph or a field to replace. press-page-key moves it.
     Dates and times are written as in HTML: 2025-12-31, 2025-12-31T18:30, 18:30, 2025-12, 2025-W52. Colors as #rrggbb.
   `,
     inputSchema: {
@@ -406,10 +407,10 @@ pageTools.register(
       ref: elementRef,
       text: z.string().max(20_000),
       mode: z
-        .enum(["replace", "append"])
+        .enum(["replace", "append", "insert"])
         .default("replace")
         .describe(
-          '"replace" removes what the field holds first, "append" writes after it'
+          '"replace" removes what the field holds first, "append" writes after it, "insert" writes at the cursor, in place of what is selected'
         ),
     },
     annotations: {
@@ -420,10 +421,14 @@ pageTools.register(
       openWorldHint: true,
     },
   },
-  async (request) =>
+  async ({ mode, ...request }) =>
     describeAction(
       "Typed in",
-      await browserApi.performAction({ cmd: "type-text", ...request })
+      await browserApi.performAction(
+        mode === "insert"
+          ? { cmd: "insert-text", ...request }
+          : { cmd: "type-text", mode, ...request }
+      )
     )
 );
 
