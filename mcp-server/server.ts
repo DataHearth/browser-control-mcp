@@ -16,6 +16,7 @@ import {
   describeSearchedFrames,
   quote,
 } from "./page-text";
+import { registerWait } from "./page-wait";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
@@ -1060,6 +1061,7 @@ pageTools.register(
   }
 );
 
+registerWait(pageTools);
 pageTools.registerBatch(ACTION_RULES);
 
 const browserApi = new BrowserAPI();

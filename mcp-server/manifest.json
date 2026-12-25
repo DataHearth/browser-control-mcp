@@ -103,6 +103,10 @@
       "description": "Scroll a webpage, in a tab opened by this server (off by default, requires user consent)"
     },
     {
+      "name": "wait-for-page",
+      "description": "Wait a few seconds for what a webpage shows late"
+    },
+    {
       "name": "run-page-actions",
       "description": "Run several of these actions in one tab with a single call, each on its own conditions"
     },

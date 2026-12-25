@@ -48,6 +48,7 @@ This is a monorepo with three main components:
 - `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-selection.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
 - `firefox-extension/page-overrides.ts`, `page-popups.ts`, `new-tabs.ts`: Methods of the page replaced for the time of an action, the tabs that Firefox did not let it open, and their opening from the background script
 - `mcp-server/page-batch.ts`: The tools that work in one tab, alone or as the steps of `run-page-actions`
+- `mcp-server/page-wait.ts`: The pause, which asks nothing of the extension, so it has no toggle
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
 - `mcp-server/debugging-tools.ts`, `mcp-server/page-text.ts`: The three debugging tools, and the quoting of page text in the answers
 - `firefox-extension/debug-captures.ts`, `capture-log.ts`, `capture-consent.ts`: Captures of the console and of the requests: who may have them, when they end, what the toolbar button does

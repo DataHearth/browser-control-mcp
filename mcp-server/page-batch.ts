@@ -42,7 +42,7 @@ export class PageTools {
 
   constructor(private readonly mcpServer: McpServer) {}
 
-  register<Shape extends z.ZodRawShape & { tabId: z.ZodNumber }>(
+  register<Shape extends z.ZodRawShape>(
     name: string,
     { onlyLooks = false, ...config }: PageToolConfig<Shape>,
     run: (input: z.output<z.ZodObject<Shape>>) => Promise<PageToolResult>
@@ -79,7 +79,7 @@ export class PageTools {
     ${rules}
     Never put an action that needs the go-ahead of the user in the middle of others that they did not agree to.
     References come from a read-page-elements made before this call: those that a step returns can only be used in the next call.
-    It stops at the first step that fails. After a step that changes the page, or whose answer has a remark, only reading, scrolling and screenshots go on. No step starts after ${MAX_START_DELAY_MS / 1000} seconds. The answer says which steps were done: never do these again.
+    It stops at the first step that fails. After a step that changes the page, or whose answer has a remark, only reading, scrolling, waiting and screenshots go on. No step starts after ${MAX_START_DELAY_MS / 1000} seconds. The answer says which steps were done: never do these again.
   `,
         inputSchema: {
           tabId: z.number().int(),
