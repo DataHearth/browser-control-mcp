@@ -50,6 +50,7 @@ This is a monorepo with three main components:
 - `mcp-server/page-batch.ts`: The tools that work in one tab, alone or as the steps of `run-page-actions`
 - `mcp-server/page-wait.ts`: The pause, which asks nothing of the extension, so it has no toggle
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
+- `mcp-server/recent-screenshots.ts`: The last screenshots, for `upload-page-screenshot`
 - `mcp-server/debugging-tools.ts`, `mcp-server/page-text.ts`: The three debugging tools, and the quoting of page text in the answers
 - `firefox-extension/debug-captures.ts`, `capture-log.ts`, `capture-consent.ts`: Captures of the console and of the requests: who may have them, when they end, what the toolbar button does
 - `firefox-extension/console-capture.ts`, `console-messages.ts`: The console, seen from the background script
@@ -120,7 +121,7 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - Events run code of the page: check again after each one what the next step relies on
 - Events made by a script have few default actions: `page-keys.ts` does those of the keyboard itself, checked against real keys in Firefox. It never touches the clipboard
 - Firefox selects nothing for the events of a script: `page-selection.ts` places the caret, extends the selection with shift, then selects a word and a paragraph, checked against a real mouse
-- `run-page-actions` runs in the server, one message per step, so that no check of the extension can be skipped. Register a tool with `pageTools.register()` to allow it there, never `upload-page-files`: an approval of the batch must not cover the sending of files. A result that the assistant must read before it goes on sets `needsLook`
+- `run-page-actions` runs in the server, one message per step, so that no check of the extension can be skipped. Register a tool with `pageTools.register()` to allow it there, never `upload-page-files` nor `upload-page-screenshot`: an approval of the batch must not cover the sending of files. A result that the assistant must read before it goes on sets `needsLook`
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
 - For a script, Firefox opens no tab: neither with ctrl, meta or shift, nor for `_blank` or a new name, and `window.open()` returns `null`. `findNewTab()` and `page-popups.ts` tell what was to be loaded, and `openForPage()` opens it after `checkUrlToLoad()`, one per action, never when a tab was opened or the page moved
 - What an extension loads has the `SameSite=Strict` cookies of its site, which a pop-up of the page would not. So `openForPage()` opens `/robots.txt` of the page's own site first, whose content script then follows a link or sends a form: the request was compared with the one of a real click. Never load the address directly, even one of the same site: it may redirect, and Firefox then gives the `Strict` cookies to any site that the user granted. When the start fails, or for an isolated page (`self.origin` is "null"), the address goes to the assistant. What remains: the server can redirect `/robots.txt` itself, as it can any address given to `open-browser-tab`
@@ -145,7 +146,9 @@ A misled assistant must not send private files, so each step comes before the ne
 3. `check-upload` with names and types, for `accept` and `multiple`
 4. `upload-files` with the content, checked again in the page. The page never gets a path
 
-Only `upload-page-files` reaches file fields: the other actions, drops included, refuse them.
+`upload-page-screenshot` goes through the same steps and the same toggle, with an image of `recent-screenshots.ts` in place of step 2. It only takes the ID of an image that the assistant got: never let it capture one itself, which nobody would have seen before it is sent. Like the files, it stays out of `run-page-actions`.
+
+Only these two tools reach file fields: the other actions, drops included, refuse them.
 
 ### Debugging captures
 

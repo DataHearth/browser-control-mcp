@@ -6,7 +6,7 @@ import type { UploadedFile } from "@browser-control-mcp/common";
 import { constants, promises as fs } from "fs";
 import * as path from "path";
 
-const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
+export const MAX_TOTAL_BYTES = 10 * 1024 * 1024;
 
 // Web pages get the type that a browser would give, which they often check
 const TYPES: Record<string, string> = {

@@ -47,7 +47,7 @@
     "upload_folders": {
       "type": "directory",
       "title": "Folders of files to upload",
-      "description": "The assistant may send the files of these folders to websites, once you turn on \"Upload Page Files\" in the Firefox extension. Hidden files are left out. Leave empty to send no file.",
+      "description": "The assistant may send the files of these folders to websites, once you turn on \"Upload Page Files\" in the Firefox extension. Hidden files are left out. Leave empty to send no file of your computer.",
       "multiple": true,
       "default": [],
       "required": false
@@ -97,6 +97,10 @@
     {
       "name": "upload-page-files",
       "description": "Give files of the folders you chose to a webpage, in a tab opened by this server (off by default, requires user consent)"
+    },
+    {
+      "name": "upload-page-screenshot",
+      "description": "Give a screenshot that was just taken to a webpage, in a tab opened by this server (off by default, requires user consent)"
     },
     {
       "name": "scroll-page",

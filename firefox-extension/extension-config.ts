@@ -150,7 +150,7 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
     id: "upload-page-files",
     name: "Upload Page Files",
-    description: `Allows the MCP server to send files of your computer to websites: only those of the folders you named in its own settings (UPLOAD_FOLDERS), none by default. ${PAGE_ACTION_SCOPE}`,
+    description: `Allows the MCP server to send files of your computer to websites: only those of the folders you named in its own settings (UPLOAD_FOLDERS), none by default. Also the screenshots that you allowed it to take. ${PAGE_ACTION_SCOPE}`,
     enabledByDefault: false,
     actsOnPages: true,
   },
