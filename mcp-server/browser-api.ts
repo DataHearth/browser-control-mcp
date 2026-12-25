@@ -59,9 +59,9 @@ const WINDOW_RESPONSE_TIMEOUT_MS = 10000;
 // Above the time the extension itself waits for a page to load: see LOAD_TIMEOUT_MS in
 // firefox-extension/navigation.ts.
 const NAVIGATION_RESPONSE_TIMEOUT_MS = 25000;
-// Above the time that the extension itself takes at most, about 23 seconds: see the timeouts of
-// firefox-extension/page-actions.ts, and the wait for an icon in page-access.ts.
-const ACTION_RESPONSE_TIMEOUT_MS = 25000;
+// Above the time that the extension itself takes at most, about 29 seconds: see the timeouts of
+// firefox-extension/page-actions.ts and new-tabs.ts, and the wait for an icon in page-access.ts.
+const ACTION_RESPONSE_TIMEOUT_MS = 32000;
 // Starting a capture may reload the page, which is waited for as a navigation is
 const CAPTURE_RESPONSE_TIMEOUT_MS = 30000;
 

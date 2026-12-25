@@ -116,13 +116,35 @@ export interface ActionResult {
 export interface NewTab {
   url: string;
   isBackground: boolean;
+  // The page that opens it
+  from: string;
+  // Whether that page belongs to no site for Firefox, which then gives it no right on its own
+  isIsolated: boolean;
+  hidesReferrer: boolean;
+  isForm?: boolean;
+  // Whether it goes to a tab by its name. The page cannot tell whether there is one already.
+  hasName?: boolean;
+  // What to send there. It can hold what the user typed: never log it, nor give it to the server.
+  form?: SentForm;
+}
+
+export interface SentForm {
+  enctype: string;
+  fields: [name: string, value: string][];
+  hasFiles: boolean;
+}
+
+// From the page agent, for a tab that the page opens after the answer to the action
+export interface BlockedTabMessage {
+  type: "blocked-tab";
+  newTab: NewTab;
 }
 
 export interface ElementState {
   // Missing when the element is no longer in the page
   element?: string;
   // What Firefox kept the page from opening since the action
-  blockedPopup?: string;
+  blockedTab?: NewTab;
 }
 
 // Of the page, or of the container that was scrolled, then with its line

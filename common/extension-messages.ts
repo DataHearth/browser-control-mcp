@@ -122,6 +122,8 @@ export interface OpenedTab {
   // Missing while the tab has no page yet, and on a domain of the deny list
   url?: string;
   isDenied: boolean;
+  // Whether an earlier action opened it, after its answer
+  isLate?: boolean;
 }
 
 export interface ActionDoneExtensionMessage extends ExtensionMessageBase {

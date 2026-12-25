@@ -2,12 +2,13 @@ import type { ServerMessage } from "@browser-control-mcp/common";
 import type { WebsocketClient } from "../client";
 import { getAuditLog } from "../extension-config";
 import { MessageHandler } from "../message-handler";
+import { followLateTabs } from "../new-tabs";
 import { addOwnTab, isOwnTab, removeOwnTab } from "../own-tabs";
 import { mockBrowser, setStorage } from "./setup";
 
 const TAB_ID = 7;
 const URL_OF_PAGE = "https://example.com:8443/shop";
-const { permissions, tabs } = mockBrowser;
+const { permissions, runtime, tabs } = mockBrowser;
 
 type Listener = (...args: any[]) => void;
 type Answer = object | null | undefined | Promise<object>;
@@ -201,7 +202,12 @@ beforeEach(() => {
   };
   tabs.executeScript
     .mockReset()
-    .mockImplementation(async (_tabId, { file, code }) => {
+    .mockImplementation(async (tabId, { file, code }) => {
+      // A new tab, from which the load starts: see new-tabs.test.ts
+      if (tabId === 30) {
+        const { url } = tabs.create.mock.lastCall![0];
+        return [code.includes("replaceState") || new URL(url).origin];
+      }
       if (file) {
         return [undefined];
       }
@@ -287,7 +293,7 @@ describe.each(REQUESTS)("%s", (_cmd, request) => {
       () => Date.now() - start
     );
     await jest.advanceTimersByTimeAsync(60000);
-    // ACTION_RESPONSE_TIMEOUT_MS of the server is 25000
+    // ACTION_RESPONSE_TIMEOUT_MS of the server is 32000
     expect(await end).toBeLessThan(24000);
     // These need two answers of the page before they act, or one to scroll
     if (
@@ -491,7 +497,7 @@ describe("the effect of an action", () => {
     const answer = send(click);
     const refused = expect(answer).rejects.toThrow(/opened a dialog.*the user/);
     await jest.advanceTimersByTimeAsync(9999);
-    expect(listeners.onUpdated.size).toBe(1);
+    expect(listeners.onUpdated.size).toBe(2);
     await jest.advanceTimersByTimeAsync(1);
     await refused;
     expectNothingLeft();
@@ -660,7 +666,12 @@ describe("tabs opened during an action", () => {
 });
 
 describe("a tab that Firefox did not let the page open", () => {
-  const newTab = { url: "https://other.test/a", isBackground: true };
+  const opener = {
+    from: URL_OF_PAGE,
+    isIsolated: false,
+    hidesReferrer: false,
+  };
+  const newTab = { url: "https://other.test/a", isBackground: true, ...opener };
 
   beforeEach(() => {
     tabs.create.mockResolvedValue({ id: 30 });
@@ -674,7 +685,7 @@ describe("a tab that Firefox did not let the page open", () => {
     openTabs.get(TAB_ID)!.windowId = 3;
     const done = await sendAndWait(click);
     expect(tabs.create).toHaveBeenCalledWith({
-      url: "https://other.test/a",
+      url: "https://example.com:8443/robots.txt",
       active: false,
       openerTabId: TAB_ID,
       windowId: 3,
@@ -687,6 +698,29 @@ describe("a tab that Firefox did not let the page open", () => {
     removeOwnTab(30);
   });
 
+  it.each([
+    [true, 20, 0],
+    [true, TAB_ID, 1],
+    [false, 20, 1],
+  ])(
+    "is not opened when the link went to a tab that has its name: %j, tab %j",
+    async (hasName, loadingId, count) => {
+      agent.click.mockImplementation(() => {
+        for (const [listener] of tabs.onUpdated.addListener.mock.calls) {
+          listener(loadingId, { status: "loading" }, { id: loadingId });
+        }
+        return ok({
+          ref: "a-1",
+          element: "link",
+          newTab: { ...newTab, hasName },
+        });
+      });
+      await sendAndWait(click, 20000);
+      expect(tabs.create).toHaveBeenCalledTimes(count);
+      removeOwnTab(30);
+    }
+  );
+
   it("is opened while the page still loads", async () => {
     openTabs.get(TAB_ID)!.status = "loading";
     const done = await sendAndWait(click);
@@ -694,31 +728,41 @@ describe("a tab that Firefox did not let the page open", () => {
     removeOwnTab(30);
   });
 
-  it("is left to the assistant when a script asks for another site", async () => {
+  it("is told by the next action when it comes after the answer", async () => {
     agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
-    const blockedPopup = "https://other.test/b";
-    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
-    const done = await sendAndWait(click);
-    expect(done.note).toMatch(/left to you/);
-    expect(done.unopenedUrl).toBe(blockedPopup);
-    expect(tabs.create).not.toHaveBeenCalled();
+    followLateTabs();
+    const [[listener]] = runtime.onMessage.addListener.mock.calls;
+    await sendAndWait(click);
+    listener(
+      { type: "blocked-tab", newTab },
+      { id: runtime.id, tab: { id: TAB_ID, active: true }, frameId: 0 }
+    );
+    await jest.advanceTimersByTimeAsync(300);
+    const done = await sendAndWait(hover);
+    expect(done.openedTabs).toEqual([
+      { tabId: 30, url: newTab.url, isDenied: false, isLate: true },
+    ]);
+    expect((await sendAndWait(hover)).openedTabs).toEqual([]);
+    removeOwnTab(30);
   });
 
   it("is not opened by an action that does not follow the pop-ups", async () => {
-    const blockedPopup = "https://example.com:8443/b";
+    const url = "https://example.com:8443/b";
+    const blockedTab = { url, isBackground: false, ...opener };
     agent.hover.mockReturnValue(ok({ ref: "a-1", element: "x" }));
-    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedTab }));
     await sendAndWait(hover);
     expect(tabs.create).not.toHaveBeenCalled();
   });
 
   it("is opened for a script of the page too", async () => {
     agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
-    const blockedPopup = "https://example.com:8443/b";
-    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    const url = "https://example.com:8443/b";
+    const blockedTab = { url, isBackground: false, ...opener };
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedTab }));
     await sendAndWait(click);
     expect(tabs.create).toHaveBeenCalledWith(
-      expect.objectContaining({ url: blockedPopup, active: true })
+      expect.objectContaining({ active: true })
     );
     removeOwnTab(30);
   });
@@ -727,10 +771,11 @@ describe("a tab that Firefox did not let the page open", () => {
     ["http://other.test/", /not done.*only https/],
     ["https://denied.com/", /not done.*deny list/],
     ["about:blank", /empty tab/],
-  ])("is not opened on %s", async (blockedPopup, note) => {
+  ])("is not opened on %s", async (url, note) => {
+    const blockedTab = { url, isBackground: false, ...opener };
     setStorage({ ...ENABLED, domainDenyList: ["denied.com"] });
     agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
-    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedTab }));
     expect((await sendAndWait(click)).note).toMatch(note);
     expect(tabs.create).not.toHaveBeenCalled();
   });

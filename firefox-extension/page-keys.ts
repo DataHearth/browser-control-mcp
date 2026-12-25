@@ -19,7 +19,7 @@ import {
 import { clickByKey } from "./page-click";
 import { checkNotSecret, checkWritable, FORMATS } from "./page-fields";
 import { moveFocus, radioGroupOf } from "./page-focus-order";
-import { watchPopups } from "./page-popups";
+import { followNewTabs } from "./page-popups";
 import { scrollByKey } from "./page-scroll";
 import {
   checkActivation,
@@ -300,7 +300,7 @@ export async function pressKey({
   }
 
   const notes: string[] = [];
-  watchPopups();
+  followNewTabs();
   keyboard.holdModifiers();
   try {
     for (let count = 1; ; count++) {

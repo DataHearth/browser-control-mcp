@@ -48,6 +48,27 @@ export async function executeScript(
 }
 
 /**
+ * Runs a function in a page as soon as it has a document. The function must not use anything of
+ * the file that it is written in.
+ */
+export async function executeFunction<A extends unknown[], T>(
+  frame: PageFrame,
+  run: (...args: A) => T,
+  args: A
+): Promise<T> {
+  const [result] = await executeScript(frame, {
+    code: `(${run})(...${toCode(args)})`,
+    runAt: "document_start",
+  });
+  return result;
+}
+
+const toCode = (value: object): string =>
+  JSON.stringify(value)
+    .replaceAll("\u2028", "\\u2028")
+    .replaceAll("\u2029", "\\u2029");
+
+/**
  * Creates the code of a call to the page agent. The argument only enters it as JSON, so that
  * no part of it can be read as code.
  */
@@ -56,10 +77,7 @@ export function createAgentCall(
   argument: object,
   deadline = Infinity
 ): string {
-  const json = JSON.stringify(argument)
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
-  return `typeof browserControlPageAgent === "undefined" || Date.now() > ${deadline} ? null : browserControlPageAgent.${method}(${json})`;
+  return `typeof browserControlPageAgent === "undefined" || Date.now() > ${deadline} ? null : browserControlPageAgent.${method}(${toCode(argument)})`;
 }
 
 export function getValue<T>(

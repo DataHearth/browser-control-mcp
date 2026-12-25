@@ -317,7 +317,7 @@ pageTools.register(
     Click an element of a webpage: a link, a button, a checkbox, an item of a menu... It is given by its reference from read-page-elements, or by the coordinates of a point.
     ${MOUSE_TARGET_RULES}
     ${ACTION_RULES}
-    Links and forms only lead where navigate-browser-tab may go. When a click opens another tab, the answer gives its tabId. A tab that a script of the page tries to open on another site is left to you: the answer gives its address.
+    Links and forms only lead where navigate-browser-tab may go. When a click opens another tab, the answer gives its tabId. A tab that comes later, up to five seconds after the click, is in the list of open tabs, and in the answer of the next action. When a tab cannot be opened as the page would, the answer says why, and gives its address if there is one.
     With ctrl, meta or shift, a click on a link opens it in another tab. Elsewhere, shift extends the selection of text from the last click up to that point, and the scripts of the page get the modifiers, for example to select several rows.
     A triple click selects the paragraph at that point, or all the text of a single-line field. type-in-page-element with the mode "insert" then replaces it, press-page-key with Backspace deletes it. A double click selects a word.
     A right click only opens the menus that the page draws itself, never the one of Firefox.
@@ -687,13 +687,15 @@ function describeAction(
         "In that last case, load the address with open-browser-tab."
     );
   }
-  for (const { tabId: openedTabId, url, isDenied } of openedTabs) {
+  for (const { tabId: openedTabId, url, isDenied, isLate } of openedTabs) {
     const state = isDenied
       ? "is on a domain of the user defined deny list: nothing is returned about it"
       : url === undefined
         ? "is still loading. You can work in it too"
         : `has the URL ${quote(url)}. You can work in it too`;
-    lines.push(`The action opened tab ${openedTabId}, which ${state}.`);
+    lines.push(
+      `${isLate ? "An earlier action" : "The action"} opened tab ${openedTabId}, which ${state}.`
+    );
   }
   if (page) {
     lines.push(describePage(page));

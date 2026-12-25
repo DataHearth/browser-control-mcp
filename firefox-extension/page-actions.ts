@@ -18,18 +18,18 @@ import { isDomainInDenyList } from "./extension-config";
 import { findObstacle, frameIdOf, type ReachedPage, reachPage } from "./frames";
 import { copyHoverStyles } from "./hover-styles";
 import { ClosedTabError, getPageState, waitForNavigation } from "./navigation";
+import { expectLateTab, openForPage, takeLateTabs } from "./new-tabs";
 import { addOwnTab, checkOwnTab } from "./own-tabs";
 import type {
   ActionResult,
   ElementState,
   MouseTarget,
-  NewTab,
   PageAgent,
   PageAgentResult,
   ScrollResult,
   TargetInfo,
 } from "./page-agent-types";
-import { checkUrlToLoad, getWebOrigin, isLoopbackHost } from "./url-policy";
+import { checkUrlToLoad, isLoopbackHost } from "./url-policy";
 
 // The time for all that comes before the action, then for its effect, then for the last answer
 // of the page. The MCP server waits longer than their sum: see ACTION_RESPONSE_TIMEOUT_MS in
@@ -337,6 +337,9 @@ async function act<M extends ActionMethod>(
 ): Promise<ActionOutcome> {
   const { tabId } = frame;
   const isInFrame = frame.frameId !== 0;
+  // The others do not follow the new tabs: it would be the one of an earlier action
+  const opensTabs = method === "click" || method === "pressKey";
+  expectLateTab(tabId);
   let answer: Partial<ActionResult> | undefined;
   let failure: Error | undefined;
   let running: Promise<void> | undefined;
@@ -374,13 +377,24 @@ async function act<M extends ActionMethod>(
       openedTabIds.push(id);
     }
   };
+  let hasOtherLoad = false;
+  const onUpdated = (
+    id: number,
+    { status }: browser.tabs._OnUpdatedChangeInfo
+  ) => {
+    hasOtherLoad ||= id !== tabId && status === "loading";
+  };
   browser.tabs.onCreated.addListener(onCreated);
+  browser.tabs.onUpdated.addListener(onUpdated);
   const page = await waitForNavigation(tabId, () => (running = run()), {
     timeoutMs: EFFECT_TIMEOUT_MS,
     quietDelayMs: NO_EFFECT_DELAY_MS,
     waitsForEarlierLoad: false,
   })
-    .finally(() => browser.tabs.onCreated.removeListener(onCreated))
+    .finally(() => {
+      browser.tabs.onCreated.removeListener(onCreated);
+      browser.tabs.onUpdated.removeListener(onUpdated);
+    })
     .then((outcome) => getPageState(tabId, outcome))
     .catch(async (error) => {
       if (!(error instanceof ClosedTabError)) {
@@ -414,27 +428,34 @@ async function act<M extends ActionMethod>(
   const isStill = isSamePage && page.isComplete;
   const followsInFrame =
     isInFrame && isStill && target?.targetUrl !== undefined && !answer.newTab;
+  if (opensTabs && isSamePage && !hasNewTab && !answer.newTab) {
+    expectLateTab(tabId, frame);
+  }
   const state =
     ref !== undefined && (page?.isComplete || isSamePage)
       ? await describeAgain(frame, ref, followsInFrame)
       : undefined;
   const hasFrameMoved = isInFrame && isStill && state === null;
-  // The others do not follow the pop-ups: it would be the one of an earlier action
-  const popup = ["click", "pressKey"].includes(method)
-    ? state?.blockedPopup
-    : undefined;
+  const newTab =
+    answer.newTab ?? (opensTabs ? (state?.blockedTab ?? undefined) : undefined);
   // One that Firefox let the page open may not say where it comes from
   const opened =
-    !isSamePage || hasFrameMoved || hasNewTab
-      ? undefined
-      : answer.newTab
-        ? await openNewTab(tabId, answer.newTab)
-        : popup !== undefined
-          ? await openPopup(frame, popup)
-          : undefined;
+    newTab && isSamePage && !hasFrameMoved && !hasNewTab
+      ? newTab.hasName && !newTab.isForm && hasOtherLoad
+        ? {
+            note: "The link goes to a tab that has a name, and another tab started to load at that time: it is probably that one, so no new tab was opened. See the list of open tabs.",
+            unopenedUrl: newTab.url,
+          }
+        : await openForPage(frame, newTab)
+      : undefined;
+  if (opened || hasFrameMoved) {
+    expectLateTab(tabId);
+  }
+  const late = await takeLateTabs(tabId);
   const openedTabs = [
     ...(await describeOpenedTabs(openedTabIds)),
     ...(opened?.tab ? [opened.tab] : []),
+    ...late.flatMap(({ tab }) => (tab ? [{ ...tab, isLate: true }] : [])),
   ];
   return {
     element: state?.element ?? element,
@@ -446,6 +467,7 @@ async function act<M extends ActionMethod>(
           ? "That element is no longer in the page."
           : undefined,
         opened?.note,
+        ...late.map(({ note }) => note && `After an earlier action: ${note}`),
       ]
         .filter(Boolean)
         .join(" ") || undefined,
@@ -454,68 +476,9 @@ async function act<M extends ActionMethod>(
     openedTabs,
     unopenedUrl:
       opened || !isStill || hasFrameMoved || openedTabs.length > 0
-        ? opened?.unopenedUrl
+        ? [opened, ...late].find((outcome) => outcome?.unopenedUrl)?.unopenedUrl
         : target?.targetUrl,
   };
-}
-
-interface OpenedByUs {
-  tab?: OpenedTab;
-  note?: string;
-  unopenedUrl?: string;
-}
-
-/**
- * Opens the tab that a script of the page asked for. Unlike the address of a link, nobody saw this
- * one before the action, and what an extension loads has all the cookies of its site, even those
- * that are kept from the other sites (SameSite=Strict).
- */
-async function openPopup(
-  { tabId, origin }: ReachedPage,
-  url: string
-): Promise<OpenedByUs> {
-  const isSafe =
-    url === "about:blank" ||
-    getWebOrigin(url) === origin ||
-    // Refused below
-    !(await checkUrlToLoad(url).catch(() => undefined));
-  return isSafe
-    ? openNewTab(tabId, { url, isBackground: false })
-    : {
-        note: "The page tried to open another site in a new tab, which is left to you: that site would take it for a visit of the user. Load its address, given below, only if it is what you expected.",
-        unopenedUrl: url,
-      };
-}
-
-/**
- * Opens a tab that Firefox would have opened for a click of the user, on the same conditions as
- * open-browser-tab
- */
-async function openNewTab(
-  tabId: number,
-  { url, isBackground }: NewTab
-): Promise<OpenedByUs> {
-  if (url === "about:blank") {
-    return {
-      note: "The page tried to open an empty tab to fill it in itself, which Firefox blocks for a click that is not made by the user: ask them to do it.",
-    };
-  }
-  try {
-    const checkedUrl = await checkUrlToLoad(url);
-    const { windowId } = await browser.tabs.get(tabId);
-    const { id } = await browser.tabs.create({
-      url: checkedUrl,
-      active: !isBackground,
-      openerTabId: tabId,
-      windowId,
-    });
-    addOwnTab(id!);
-    return { tab: { tabId: id!, url: checkedUrl, isDenied: false } };
-  } catch (error) {
-    return {
-      note: `The action was to open another tab, which was not done. ${(error as Error).message}`,
-    };
-  }
 }
 
 function describeUnreadHosts(hosts: string[]): string | undefined {
@@ -567,8 +530,8 @@ async function describeAgain(
     await sleep(FRAME_LOAD_CHECK_INTERVAL_MS);
     last = await describe();
   }
-  // Only the first one tells of a pop-up
-  return last && { ...last, blockedPopup: first?.blockedPopup };
+  // Only the first one tells of a new tab
+  return last && { ...last, blockedTab: first?.blockedTab };
 }
 
 const sleep = (ms: number): Promise<void> =>

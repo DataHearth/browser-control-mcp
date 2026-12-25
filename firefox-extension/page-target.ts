@@ -236,7 +236,10 @@ function getLinkUrl(element: Element): string | undefined {
 
 const withoutHash = (url: string): string => url.split("#", 1)[0];
 
-function getSubmissionUrl(
+/**
+ * Gets the URL that a form is sent to, or nothing when it is not sent anywhere
+ */
+export function getSubmissionUrl(
   form: HTMLFormElement,
   button: FormButton | undefined
 ): string | undefined {

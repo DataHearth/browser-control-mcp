@@ -1100,6 +1100,7 @@ describe("actions of the page agent", () => {
       [`<base target="_blank"><a href="https://a.test/">x</a>`, [], false],
       [`<a href="https://a.test/" data-taken>x</a>`, ["ctrl"], undefined],
       [`<a href="#here" target="_blank">x</a>`, [], undefined],
+      [`<a href="https://a.test/" target="other">x</a>`, [], false],
     ])(
       "should tell the tab that %s opens with %j",
       async (html, modifiers, isBackground) => {
@@ -1114,7 +1115,14 @@ describe("actions of the page agent", () => {
         expect(newTab).toEqual(
           isBackground === undefined
             ? undefined
-            : { url: "https://a.test/", isBackground }
+            : {
+                url: "https://a.test/",
+                isBackground,
+                hasName: html.includes("other"),
+                from: document.URL,
+                isIsolated: false,
+                hidesReferrer: false,
+              }
         );
       }
     );

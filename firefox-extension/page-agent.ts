@@ -22,7 +22,7 @@ import { findFrame, findParent, placeFrame } from "./page-frame";
 import { inspectKey, pressKey } from "./page-keys";
 import { ATTRIBUTE } from "./page-hover";
 import { followPage, locate } from "./page-mouse";
-import { takeBlockedPopup } from "./page-popups";
+import { takeBlockedTab } from "./page-popups";
 import { scroll } from "./page-scroll";
 import { getElement, watchDeparture } from "./page-target";
 import {
@@ -96,11 +96,11 @@ function inspectPointed({
 }
 
 function describeElement({ ref }: ElementOptions): ElementState {
-  const blockedPopup = takeBlockedPopup();
+  const blockedTab = takeBlockedTab();
   try {
-    return { element: lineOf(getElement(ref)), blockedPopup };
+    return { element: lineOf(getElement(ref)), blockedTab };
   } catch {
-    return { blockedPopup };
+    return { blockedTab };
   }
 }
 

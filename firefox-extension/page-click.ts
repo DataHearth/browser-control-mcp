@@ -38,7 +38,12 @@ import {
   withFocusEvents,
 } from "./page-target";
 import { placeCaret, selectParagraph, selectWord } from "./page-selection";
-import { watchPopups } from "./page-popups";
+import {
+  describeOpener,
+  followNewTabs,
+  opensNewTab,
+  targetOf,
+} from "./page-popups";
 import { isLink, lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
 
 export function inspectClick({
@@ -87,7 +92,7 @@ export async function click({
   }
 
   const describe = startMouseAction(element);
-  watchPopups();
+  followNewTabs();
   const act = async () => {
     const spot = moveOnto(target, element);
     if (!isLeft) {
@@ -122,13 +127,15 @@ function findNewTab(
     return undefined;
   }
   const isBackground = modifiers.includes("ctrl") || modifiers.includes("meta");
-  const target =
-    link.getAttribute("target") ??
-    document.querySelector("base[target]")?.getAttribute("target");
-  return isBackground ||
-    modifiers.includes("shift") ||
-    target?.toLowerCase() === "_blank"
-    ? { url, isBackground }
+  const isForced = isBackground || modifiers.includes("shift");
+  const target = targetOf(link);
+  return isForced || opensNewTab(target)
+    ? {
+        url,
+        isBackground,
+        hasName: !isForced && target.toLowerCase() !== "_blank",
+        ...describeOpener(link),
+      }
     : undefined;
 }
 

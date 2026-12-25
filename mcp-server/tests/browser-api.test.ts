@@ -472,7 +472,7 @@ const slowCalls: [string, number, () => Promise<unknown>][] = [
   // the wait for an icon and the last answer of the page
   [
     "action-done",
-    25000,
+    32000,
     () =>
       api.performAction({
         cmd: "hover-element",
@@ -480,7 +480,7 @@ const slowCalls: [string, number, () => Promise<unknown>][] = [
         target: { ref: "a-1" },
       }),
   ],
-  ["page-scrolled", 25000, () => api.scrollPage({ tabId: 1 })],
+  ["page-scrolled", 32000, () => api.scrollPage({ tabId: 1 })],
   // With a reload, which is waited for as a navigation is
   [
     "capture-state",

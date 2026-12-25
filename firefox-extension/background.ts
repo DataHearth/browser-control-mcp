@@ -17,6 +17,7 @@ import {
   followCaptures,
 } from "./debug-captures";
 import { forgetHoverStyles } from "./hover-styles";
+import { followLateTabs, forgetLateTabs } from "./new-tabs";
 import { removeOwnTab } from "./own-tabs";
 
 function initClient(port: number, secret: string): WebsocketClient {
@@ -115,10 +116,12 @@ initExtension()
     followSecretChanges(ports.map((port) => initClient(port, secret)));
     followToolbarButton();
     followCaptures();
+    followLateTabs();
     endCapturesBeforeReload();
     browser.tabs.onRemoved.addListener((tabId) => {
       removeOwnTab(tabId);
       forgetHoverStyles(tabId);
+      forgetLateTabs(tabId);
     });
     console.log("Browser extension initialized");
   })
