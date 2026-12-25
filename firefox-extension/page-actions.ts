@@ -12,6 +12,7 @@ import type {
   UploadFilesServerMessage,
 } from "@browser-control-mcp/common";
 import { isDomainInDenyList } from "./extension-config";
+import { copyHoverStyles } from "./hover-styles";
 import { ClosedTabError, getPageState, waitForNavigation } from "./navigation";
 import { addOwnTab, checkOwnTab } from "./own-tabs";
 import { checkTabAccess } from "./page-access";
@@ -33,6 +34,8 @@ const PREPARATION_TIMEOUT_MS = 10000;
 const EFFECT_TIMEOUT_MS = 10000;
 const NO_EFFECT_DELAY_MS = 300;
 const LATE_ANSWER_TIMEOUT_MS = 1000;
+
+const MAX_NAMED_HOSTS = 5;
 
 type ActionServerMessage =
   | ClickElementServerMessage
@@ -233,6 +236,7 @@ async function act<M extends ActionMethod>(
   let answer: Partial<ActionResult> | undefined;
   let failure: Error | undefined;
   let running: Promise<void> | undefined;
+  let unreadHosts: string[] = [];
   const run = async () => {
     const result: PageAgentResult<ActionResult> | null | undefined =
       await callPageAgent(
@@ -248,6 +252,12 @@ async function act<M extends ActionMethod>(
       result === undefined
         ? { note: "The page went away before it could confirm the action." }
         : getValue(tabId, result);
+    if (answer.unreadStyles) {
+      unreadHosts = await copyHoverStyles(tabId, answer.unreadStyles).catch(
+        // The page went away
+        () => []
+      );
+    }
   };
 
   const openedTabIds: number[] = [];
@@ -291,7 +301,11 @@ async function act<M extends ActionMethod>(
         "which only the user can close: ask them to do it, then read the page again to see what the action did."
     );
   }
-  const { ref, element = target?.element, note } = answer;
+  const { ref, element = target?.element } = answer;
+  const notes = [
+    answer.note,
+    method === "hover" ? describeUnreadHosts(unreadHosts) : undefined,
+  ];
   const description =
     ref !== undefined && page?.isComplete
       ? await describeAgain(tabId, { ...options, ref })
@@ -299,7 +313,7 @@ async function act<M extends ActionMethod>(
   const openedTabs = await describeOpenedTabs(openedTabIds);
   return {
     element: description?.element ?? element,
-    note: [note, description?.note].filter(Boolean).join(" ") || undefined,
+    note: [...notes, description?.note].filter(Boolean).join(" ") || undefined,
     page,
     openedTabs,
     unopenedUrl:
@@ -307,6 +321,18 @@ async function act<M extends ActionMethod>(
         ? undefined
         : target?.targetUrl,
   };
+}
+
+function describeUnreadHosts(hosts: string[]): string | undefined {
+  if (hosts.length === 0) {
+    return undefined;
+  }
+  const others = hosts.length - MAX_NAMED_HOSTS;
+  return (
+    `The page has styles that the extension could not read, from ${hosts.slice(0, MAX_NAMED_HOSTS).join(", ")}` +
+    (others > 0 ? ` and ${others} more` : "") +
+    ". What they show under the pointer may stay hidden. The extension only reads those of the sites that the user granted it access to, when no redirect leads to them."
+  );
 }
 
 /**

@@ -44,6 +44,8 @@ const mockBrowser = {
     query: jest.fn(),
     get: jest.fn(),
     executeScript: jest.fn(),
+    insertCSS: jest.fn(),
+    removeCSS: jest.fn(),
     move: jest.fn(),
     update: jest.fn(),
     group: jest.fn(),
@@ -131,6 +133,19 @@ if (typeof Element !== "undefined") {
   Object.defineProperty(Element.prototype, "openOrClosedShadowRoot", {
     get(this: Element) {
       return shadowRoots.get(this) ?? null;
+    },
+  });
+
+  // jsdom only has a part of the style sheets
+  Object.assign(Document.prototype, { adoptedStyleSheets: [] });
+  Object.assign(ShadowRoot.prototype, {
+    adoptedStyleSheets: [],
+    styleSheets: [],
+  });
+  Object.defineProperty(CSSStyleSheet.prototype, "media", {
+    get(this: CSSStyleSheet) {
+      const owner = this.ownerNode as HTMLStyleElement | null;
+      return { mediaText: owner?.media ?? "" };
     },
   });
 }

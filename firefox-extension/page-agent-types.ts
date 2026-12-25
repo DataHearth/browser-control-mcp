@@ -64,6 +64,20 @@ export interface TargetInfo {
   targetUrl?: string;
 }
 
+// A style sheet whose rules Firefox does not give to scripts: it comes from another site
+export interface UnreadSheet {
+  url: string;
+  // Those of the link or of the imports that load it, such as "@media print"
+  conditions: string[];
+  isInShadowRoot: boolean;
+}
+
+export interface UnreadStyles {
+  // What the elements under the pointer have in this document
+  attribute: string;
+  sheets: UnreadSheet[];
+}
+
 export interface ActionResult {
   ref: string;
   // Its line as in the tree, without indentation. The scripts of the page may still have to
@@ -71,6 +85,8 @@ export interface ActionResult {
   element: string;
   // A remark in plain English, written by the agent
   note?: string;
+  // After an action of the mouse
+  unreadStyles?: UnreadStyles;
 }
 
 // Of the page, or of the container that was scrolled, then with its line

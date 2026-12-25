@@ -2,7 +2,13 @@
  * The pointer of the page agent: where to put it to act on an element, and its events. Firefox
  * does the default actions of those it follows for a script, such as those of a click.
  */
-import type { MouseTarget } from "./page-agent-types";
+import type { ActionResult, MouseTarget } from "./page-agent-types";
+import {
+  forgetRoots,
+  getUnreadStyles,
+  pointedElement,
+  pointTo,
+} from "./page-hover";
 import {
   checkUsable,
   controlOf,
@@ -12,6 +18,7 @@ import {
   isButton,
   scrollTo,
   send,
+  startAction,
   withFocusEvents,
 } from "./page-target";
 import {
@@ -53,7 +60,7 @@ export interface Located extends Spot {
 export function locate(target: MouseTarget, mayScroll = true): Located {
   if ("ref" in target) {
     const element = getElement(target.ref);
-    return { ...findSpot(element, mayScroll), element };
+    return { ...findSpotAnyway(element, mayScroll), element };
   }
   const { x, y } = target;
   if (!(x >= 0 && y >= 0 && x < innerWidth && y < innerHeight)) {
@@ -68,6 +75,35 @@ export function locate(target: MouseTarget, mayScroll = true): Located {
   checkUsable(hit);
   const element = pathOf(hit).find(isInteractive) ?? hit;
   return { x, y, hit, clicked: element, element };
+}
+
+class ObstacleError extends Error {}
+
+/**
+ * Finds a spot even under what is only open for the pointer, such as a menu: it closes when the
+ * pointer goes no further than what is around both. The element itself does not get the pointer
+ * before it can: its own style for :hover may lift it over what covers it.
+ */
+function findSpotAnyway(element: Element, mayScroll: boolean): Spot {
+  try {
+    return findSpot(element, mayScroll);
+  } catch (error) {
+    const pointed = pointedElement();
+    if (!pointed || !(error instanceof ObstacleError)) {
+      throw error;
+    }
+    const pointedPath = pathOf(pointed);
+    pointTo(
+      pathOf(element).find((node) => pointedPath.includes(node)) ??
+        document.documentElement
+    );
+    try {
+      return findSpot(element, mayScroll);
+    } catch {
+      pointTo(pointed);
+      throw error;
+    }
+  }
 }
 
 function findSpot(element: Element, mayScroll: boolean): Spot {
@@ -196,7 +232,7 @@ const findInnerControl = (
 function createObstacleError(element: Element, obstacle: Element): Error {
   const path = pathOf(element);
   if (path.includes(obstacle)) {
-    return new Error(
+    return new ObstacleError(
       `That element does not take clicks: one there reaches what is around it, ${lineOf(obstacle)}. Read the page again to find what to click.`
     );
   }
@@ -205,10 +241,10 @@ function createObstacleError(element: Element, obstacle: Element): Error {
     .filter((node) => !path.includes(node))
     .pop() as Element;
   const text = textOf(cover, MAX_NAME_LENGTH);
-  return new Error(
+  return new ObstacleError(
     `That element is covered by another one: ${lineOf(cover)}` +
       (text ? `, whose text starts with ${quote(text)}` : "") +
-      ". Close it first, or scroll the page. read-page-elements with that reference lists what it contains."
+      ". Close it first, or scroll the page. If the pointer opened it, move it elsewhere with hover-page-element. read-page-elements with that reference lists what it contains."
   );
 }
 
@@ -315,8 +351,38 @@ function followCapture(point: Point): void {
 /* The events of the mouse */
 
 let hovered: WeakRef<Element> | undefined;
-// Where the last move ended, on the screen
+// Where the pointer is, in the page then on the screen
+let lastPoint: Point | undefined;
 let lastPosition: Point | undefined;
+
+/**
+ * Follows what the page did since the last call: new styles, or another element under the pointer
+ */
+export function followPage(): void {
+  forgetRoots();
+  if (lastPoint) {
+    const pointed = pointedElement();
+    const isThere = pointed?.isConnected && pointed.checkVisibility();
+    placePointer(lastPoint, isThere ? pointed : elementAt(lastPoint));
+  }
+}
+
+function placePointer(point: Point, element: Element | null | undefined) {
+  lastPoint = point;
+  if (element) {
+    pointTo(element);
+  }
+}
+
+/**
+ * Remembers an element as startAction() does, for an action that moves the pointer
+ */
+export function startMouseAction(
+  element: Element
+): (note?: string) => ActionResult {
+  const describe = startAction(element);
+  return (note) => ({ ...describe(note), unreadStyles: getUnreadStyles() });
+}
 
 // A button of the mouse that is down
 export interface Press {
@@ -371,6 +437,7 @@ export function release(
   }
   wantedCaptor = undefined;
   followCapture(point);
+  placePointer(point, elementAt(point));
   return target;
 }
 
@@ -386,6 +453,8 @@ export function movePointer(point: Point, pressed?: Press): void {
   const previous = hovered?.deref();
   const left = previous?.isConnected && previous !== hit ? previous : null;
   hovered = new WeakRef(hit);
+  // Firefox also does it before the events
+  placePointer(point, hit);
   const path = pathOf(hit);
   const leftPath = left ? pathOf(left) : [];
   const isEntered = previous !== hit;

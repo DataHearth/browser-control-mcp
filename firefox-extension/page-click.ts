@@ -15,22 +15,22 @@ import {
   type Located,
   locate,
   moveOnto,
+  movePointer,
   press,
   release,
   type Spot,
+  startMouseAction,
   withPointerCapture,
 } from "./page-mouse";
 import {
   checkActivation,
   checkUsable,
-  describeAction,
   describeInvalidField,
   getClickUrl,
   getSubmitButton,
   isLeaving,
   pause,
   send,
-  startAction,
   withFocusEvents,
 } from "./page-target";
 import { lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
@@ -77,7 +77,7 @@ export async function click({
     checkClick(pathOf(hit), expectedTargetUrl);
   }
 
-  const describe = startAction(element);
+  const describe = startMouseAction(element);
   return withPointerCapture(async () => {
     const spot = moveOnto(target, element);
     if (!isLeft) {
@@ -93,11 +93,19 @@ export async function click({
 }
 
 export function hover({ target }: { target: MouseTarget }): ActionResult {
-  const { element } = locate(target);
-  return describeAction(element, () => {
+  const { element, ...spot } = locate(target);
+  const describe = startMouseAction(element);
+  try {
     moveOnto(target, element);
-    return undefined;
-  });
+    return describe();
+  } catch {
+    // The pointer is there all the same, on what it made the page show or move
+    movePointer(spot);
+    const under = elementAt(spot);
+    return describe(
+      under ? `Under the pointer, there is now ${lineOf(under)}.` : undefined
+    );
+  }
 }
 
 const checkClick = (path: Element[], expectedUrl: string | undefined) =>

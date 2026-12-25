@@ -878,6 +878,220 @@ describe("actions of the page agent", () => {
     ]);
   });
 
+  describe("the styles of :hover", () => {
+    const MENU = `<ul id="m"><li id="i">x</li></ul><p id="p">y</p>`;
+    const hover = (selector: string) =>
+      valueOf(agent().hover({ expectedOrigin, target: pointOf(selector) }));
+    // What has the attribute, whose name is given by a rule that follows it
+    const attributeIn = (selector: string) =>
+      /\[(data-h\d+)\]/.exec(selector)?.[1] as string;
+    const rulesOf = (id: string) =>
+      Array.from(
+        get<HTMLStyleElement>(`#${id}`).sheet?.cssRules ?? []
+      ) as CSSStyleRule[];
+    const pointedIds = (root: ParentNode, attribute: string) =>
+      Array.from(root.querySelectorAll(`[${attribute}]`), ({ id }) => id);
+    // The menus that styles open, which jsdom does not lay out
+    const follow = `<style id="s">#m:hover { color: red }</style>`;
+
+    it("should follow the pointer up to the root of the page", () => {
+      document.body.innerHTML = follow + MENU;
+      const { body, documentElement } = document;
+      hover("#i");
+      const [{ selectorText }] = rulesOf("s");
+      const attribute = attributeIn(selectorText);
+      expect(selectorText).toBe(`#m:is(:hover, [${attribute}])`);
+      expect(pointedIds(body, attribute)).toEqual(["m", "i"]);
+      expect(documentElement.hasAttribute(attribute)).toBe(true);
+
+      hover("#p");
+      expect(pointedIds(body, attribute)).toEqual(["p"]);
+      expect(rulesOf("s")[0].selectorText).toBe(selectorText);
+    });
+
+    it("should change nothing before the pointer moves", async () => {
+      document.body.innerHTML = `${follow}${MENU}<button id="b" disabled>x</button>`;
+      const before = document.documentElement.outerHTML;
+      let fresh = {} as typeof import("../page-mouse");
+      jest.isolateModules(() => {
+        fresh = require("../page-mouse");
+      });
+      fresh.followPage();
+      expect(() => fresh.locate({ x: 5, y: -1 })).toThrow(/out of the visible/);
+      expect(document.documentElement.outerHTML).toBe(before);
+      expect(rulesOf("s")[0].selectorText).toBe("#m:hover");
+      fresh.movePointer(pointOf("#i"));
+      expect(rulesOf("s")[0].selectorText).toMatch(/\[data-h/);
+    });
+
+    it("should change the rules in their place, wherever they are", () => {
+      document.body.innerHTML = `<style id="s">a:hover { top: 0 } b { top: 0 } @media print { @supports (top: 0) { c:hover { top: 0 } } } d:hover { top: 0 }</style>${MENU}`;
+      hover("#i");
+      const [first, second, group, last] = rulesOf("s");
+      const attribute = attributeIn(first.selectorText);
+      const either = `:is(:hover, [${attribute}])`;
+      expect(second.selectorText).toBe("b");
+      expect(last.selectorText).toBe(`d${either}`);
+      const [supports] = Array.from(group.cssRules) as CSSStyleRule[];
+      const [inner] = Array.from(supports.cssRules) as CSSStyleRule[];
+      expect(inner.selectorText).toBe(`c${either}`);
+    });
+
+    it("should change the rules added since", () => {
+      document.body.innerHTML = MENU;
+      const { ref } = hover("#i");
+      document.body.insertAdjacentHTML("beforeend", follow);
+      valueOf(agent().describeElement({ expectedOrigin, ref }));
+      expect(rulesOf("s")[0].selectorText).toMatch(/\[data-h/);
+    });
+
+    it("should go through closed shadow roots", () => {
+      document.body.innerHTML = `${follow}<div id="host"><b id="l">x</b></div>`;
+      const root = get("#host").attachShadow({ mode: "closed" });
+      root.innerHTML = `<section id="around"><slot id="slot"></slot></section><i id="other"></i>`;
+      const { sheet } = get<HTMLStyleElement>("#s");
+      Object.assign(root, {
+        adoptedStyleSheets: [sheet],
+        elementFromPoint: () => null,
+      });
+      const inDocument = jest
+        .spyOn(document, "styleSheets", "get")
+        .mockReturnValue([] as unknown as StyleSheetList);
+      hover("#l");
+      inDocument.mockRestore();
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      expect(pointedIds(root, attribute)).toEqual(["around", "slot"]);
+      expect(pointedIds(document.body, attribute)).toEqual(["host", "l"]);
+    });
+
+    it("should also apply to the field of a label", () => {
+      document.body.innerHTML = `${follow}<label id="l" for="f">x</label><p id="around"><input id="f"></p>`;
+      hover("#l");
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      expect(pointedIds(document.body, attribute)).toEqual(["l", "f"]);
+    });
+
+    it("should leave the content of an editor as it is", () => {
+      document.body.innerHTML = `${follow}<div id="e"><p id="t">x</p></div>`;
+      for (const selector of ["#e", "#t"]) {
+        // jsdom has none of this
+        Object.assign(get(selector), { isContentEditable: true });
+      }
+      hover("#t");
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      expect(pointedIds(document.body, attribute)).toEqual(["e"]);
+    });
+
+    it("should go to what replaces the element under the pointer", () => {
+      document.body.innerHTML = follow + MENU;
+      hover("#i");
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      get("#m").innerHTML = `<li id="new">x</li>`;
+      agent().readPage({ expectedOrigin, filter: "all", maxLength: 1000 });
+      expect(pointedIds(document.body, attribute)).toEqual(["m", "new"]);
+    });
+
+    it("should let the pointer go under what it opened", async () => {
+      document.body.innerHTML = `${follow}${MENU}<button id="b">x</button>`;
+      hover("#i");
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      // A menu that covers the button as long as the pointer is there
+      const { elementFromPoint } = document;
+      document.elementFromPoint = (x, y) =>
+        get("#m").hasAttribute(attribute)
+          ? get("#i")
+          : elementFromPoint.call(document, x, y);
+      try {
+        const events = recordEvents("click");
+        valueOf(await click("#b"));
+        expect(events).toEqual(["click@b"]);
+        hover("#i");
+        cover = get("#p");
+        expect(errorOf(await click("#b"))).toMatch(/covered by another one/);
+        expect(pointedIds(document.body, attribute)).toEqual(["m", "i"]);
+      } finally {
+        document.elementFromPoint = elementFromPoint;
+      }
+    });
+
+    it("should not lift an element over what covers it", async () => {
+      document.body.innerHTML = `<style id="s">#b:hover { z-index: 9 }</style>${MENU}<button id="b">x</button>`;
+      hover("#i");
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      const { elementFromPoint } = document;
+      document.elementFromPoint = () =>
+        get(get("#b").hasAttribute(attribute) ? "#b" : "#p");
+      try {
+        const events = recordEvents("click");
+        expect(errorOf(await click("#b"))).toMatch(/covered by another one/);
+        expect(events).toEqual([]);
+        expect(pointedIds(document.body, attribute)).toEqual(["m", "i"]);
+      } finally {
+        document.elementFromPoint = elementFromPoint;
+      }
+    });
+
+    it("should tell what came under the pointer", () => {
+      document.body.innerHTML = `${follow}${MENU}`;
+      get("#i").addEventListener("mouseenter", () => {
+        cover = get("#p");
+      });
+      const events = recordEvents("mouseover");
+      expect(hover("#i").note).toMatch(/^Under the pointer, there is now/);
+      expect(events).toEqual(["mouseover@i", "mouseover@p"]);
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      expect(pointedIds(document.body, attribute)).toEqual(["p"]);
+    });
+
+    it("should go to what comes there when the button of the mouse goes up", async () => {
+      document.body.innerHTML = `${follow}${MENU}<button id="b">x</button>`;
+      get("#b").addEventListener("mouseup", () => {
+        cover = get("#p");
+      });
+      valueOf(await click("#b"));
+      const attribute = attributeIn(rulesOf("s")[0].selectorText);
+      expect(pointedIds(document.body, attribute)).toEqual(["p"]);
+    });
+
+    it("should give the style sheets that cannot be read", () => {
+      document.body.innerHTML = `${follow}${MENU}`;
+      const { sheet } = get<HTMLStyleElement>("#s");
+      const unread = {
+        href: "https://cdn.test/a.css",
+        media: { mediaText: "print" },
+        disabled: false,
+        get cssRules() {
+          throw new DOMException("No", "SecurityError");
+        },
+      };
+      const loading = {
+        ...{ href: "https://cdn.test/b.css", media: { mediaText: "" } },
+        get cssRules() {
+          throw new DOMException("No", "InvalidAccessError");
+        },
+      };
+      const own = jest
+        .spyOn(document, "styleSheets", "get")
+        .mockReturnValue([unread, loading, sheet] as any);
+      try {
+        const { unreadStyles } = hover("#i");
+        expect(unreadStyles).toEqual({
+          attribute: attributeIn(rulesOf("s")[0].selectorText),
+          sheets: [
+            {
+              url: "https://cdn.test/a.css",
+              conditions: ["@media print"],
+              isInShadowRoot: false,
+            },
+          ],
+        });
+      } finally {
+        own.mockRestore();
+      }
+      expect(hover("#i").unreadStyles).toBeUndefined();
+    });
+  });
+
   describe("dragging", () => {
     const drag = (from: string, to: string) =>
       agent().drag({

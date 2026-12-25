@@ -43,6 +43,7 @@ This is a monorepo with three main components:
 - `firefox-extension/page-access.ts`: Checks to pass before a page is read
 - `firefox-extension/page-reader.ts`, `page-agent.ts`, `page-tree.ts`: Structure of a page
 - `firefox-extension/page-actions.ts`: Mouse, typing, lists, keys, uploads and scrolling, seen from the background script: checks, then wait for the effect
+- `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
 - `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
 - `common/server-messages.ts`: Messages sent from server to extension
@@ -95,6 +96,10 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
 - `waitForNavigation()` listens before the action starts. The element is then described again (`describeElement()`), since frameworks update the page after the events
 - The preparation shares one deadline, the effect has another: their sum must stay below `ACTION_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`, or an action happens after the server gave up
+- Firefox only applies `:hover` to the real pointer. Each move of ours puts an attribute, random per document, on the path of the element, and `page-hover.ts` rewrites `:hover` in the rules as `:is(:hover, [attribute])`: same weight, same place. Never add nor remove a rule of the page, and change nothing before the first move
+- The content script cannot read most style sheets of other sites. If the user granted the host, `hover-styles.ts` loads the sheet and only adds its rules that need the pointer: a copy comes last in the cascade, so a rule that also applies elsewhere would win there. No redirect is followed, since `fetch()` cannot check one before it goes there, and `insertCSS()` takes a tab, not a document: check that the page is the same, before and after
+- When something covers the element to act on, `findSpotAnyway()` only takes the pointer back to what is around both. Never give the pointer to the element first: its own `:hover` could lift it over a cover that stops the user
+- Firefox has no command that deletes a word: for ctrl+Backspace and ctrl+Delete, `edit()` changes `inputType` on the events of its own command, and on no other
 - Typed text is never logged, and secret fields and lists are refused outside loopback hosts
 
 ### File upload

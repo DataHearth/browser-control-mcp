@@ -11,6 +11,7 @@ import {
   revokeCaptureConsent,
   showConsentGrantedFeedback,
 } from "./capture-consent";
+import { forgetHoverStyles } from "./hover-styles";
 import { removeOwnTab } from "./own-tabs";
 
 function initClient(port: number, secret: string): WebsocketClient {
@@ -94,7 +95,10 @@ initExtension()
     const ports = [...WS_PORT_RANGE, ...(await getExtraPorts())];
     followSecretChanges(ports.map((port) => initClient(port, secret)));
     initCaptureConsentTracking();
-    browser.tabs.onRemoved.addListener(removeOwnTab);
+    browser.tabs.onRemoved.addListener((tabId) => {
+      removeOwnTab(tabId);
+      forgetHoverStyles(tabId);
+    });
     console.log("Browser extension initialized");
   })
   .catch((error) => {

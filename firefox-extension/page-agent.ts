@@ -15,6 +15,8 @@ import { click, hover, inspectClick } from "./page-click";
 import { drag } from "./page-drag";
 import { selectOptions, typeText } from "./page-fields";
 import { inspectKey, pressKey } from "./page-keys";
+import { ATTRIBUTE } from "./page-hover";
+import { followPage } from "./page-mouse";
 import { scroll } from "./page-scroll";
 import { getElement, watchDeparture } from "./page-target";
 import {
@@ -91,6 +93,7 @@ function start({ expectedOrigin }: Origin): void {
     );
   }
   startReading();
+  followPage();
 }
 
 const createFailure = (error: unknown): PageAgentResult<never> => ({
@@ -137,7 +140,9 @@ function asLongMethod<O, T>(
 
 if (!Object.hasOwn(globalThis, GLOBAL_NAME)) {
   watchPasswordFields(document);
-  const agent: PageAgent = {
+  const agent: PageAgent & { hoverAttribute: string } = {
+    // Tells hover-styles.ts whether the tab still shows this document
+    hoverAttribute: ATTRIBUTE,
     readPage: asMethod(readPage),
     inspectTarget: asMethod((options) =>
       "press" in options ? inspectKey(options) : inspectClick(options)

@@ -373,7 +373,8 @@ mcpServer.registerTool(
     Move the pointer over an element of a webpage and leave it there, for example to open a menu or to show a tooltip. The element is given by its reference from read-page-elements, or by the coordinates of a point.
     ${MOUSE_TARGET_RULES}
     ${ACTION_RULES}
-    Only the scripts of the page notice the pointer: what a page shows with styles alone (CSS :hover) stays hidden.
+    The pointer stays there until the next action of the mouse, and so does what the page shows for it, by script or by style (CSS :hover): read the page again to act on it.
+    Some styles come from another site, and can only be read if the user granted access to that one too: the answer names it.
   `,
     inputSchema: { tabId: z.number().int(), ...mouseTarget },
     annotations: {

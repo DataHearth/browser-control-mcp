@@ -5,6 +5,7 @@
  * Libraries put off a part of their work to a timer or to the next frame, hence the pauses.
  */
 import type { ActionResult, MouseTarget } from "./page-agent-types";
+import { withoutAttribute } from "./page-hover";
 import {
   createMouseInit,
   createPointerEvent,
@@ -16,6 +17,7 @@ import {
   type Press,
   press,
   release,
+  startMouseAction,
   withPointerCapture,
 } from "./page-mouse";
 import {
@@ -28,7 +30,6 @@ import {
   pause,
   scrollTo,
   send,
-  startAction,
   withFocusEvents,
 } from "./page-target";
 import { isLink, lineOf, linkUrlOf, pathOf, tagOf, textOf } from "./page-tree";
@@ -52,7 +53,7 @@ export async function drag({
     );
   }
 
-  const describe = startAction(start.element);
+  const describe = startMouseAction(start.element);
   return withPointerCapture(async () => {
     movePointer(start);
     const place = watchPlace(end, "ref" in to ? start.element : undefined);
@@ -403,7 +404,7 @@ function textsOf(source: HTMLElement): [string, string][] {
       `${url}\n${textOf(source, MAX_LINK_TEXT_LENGTH) || url}`,
     ],
     ["text/uri-list", url],
-    ["text/html", source.outerHTML],
+    ["text/html", withoutAttribute(source.outerHTML)],
     ["text/plain", url],
   ];
 }

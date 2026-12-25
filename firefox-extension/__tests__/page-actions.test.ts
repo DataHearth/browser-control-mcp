@@ -663,6 +663,26 @@ describe("the pointer", () => {
       to: { x: 5, y: 6 },
     });
   });
+
+  it("tells which styles could not be read, for a hover", async () => {
+    const sheets = Array.from({ length: 7 }, (_, index) => ({
+      url: `https://cdn${index}.test/a.css`,
+      conditions: [],
+      isInShadowRoot: false,
+    }));
+    const unreadStyles = { attribute: "x", sheets };
+    for (const method of ["click", "hover"]) {
+      agent[method].mockReturnValue(ok({ element: "menuitem", unreadStyles }));
+    }
+    permissions.contains.mockImplementation(async ({ origins }) =>
+      origins[0].startsWith("https://example.com/")
+    );
+    expect((await sendAndWait(hover)).note).toMatch(
+      /could not read, from cdn0\.test, .*cdn4\.test and 2 more\./
+    );
+    expect((await sendAndWait(click)).note).toBeUndefined();
+    expect(tabs.insertCSS).not.toHaveBeenCalled();
+  });
 });
 
 describe("files", () => {
