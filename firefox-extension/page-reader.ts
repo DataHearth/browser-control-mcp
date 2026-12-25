@@ -1,4 +1,7 @@
-import type { ReadPageServerMessage } from "@browser-control-mcp/common";
+import type {
+  ReadPageServerMessage,
+  SearchPageServerMessage,
+} from "@browser-control-mcp/common";
 import { checkTabAccess } from "./page-access";
 import type {
   PageAgent,
@@ -11,18 +14,20 @@ const MAX_TREE_LENGTH = 50_000;
 /**
  * Reads the structure of a page through the page agent, on the same conditions as its text
  */
-export async function readPage({
-  tabId,
-  filter,
-  ref,
-  offset,
-}: ReadPageServerMessage): Promise<PageSnapshot> {
+export async function readPage(
+  request: ReadPageServerMessage | SearchPageServerMessage
+): Promise<PageSnapshot> {
+  const { tabId, filter, ref, offset } = request;
   const url = await checkTabAccess(tabId);
   const options: ReadPageOptions = {
     // The tab may navigate from here on: the agent refuses to read another site
     expectedOrigin: new URL(url).origin,
     filter,
     ref,
+    ...(request.cmd === "search-page" && {
+      text: request.text,
+      role: request.role,
+    }),
     offset,
     maxLength: MAX_TREE_LENGTH,
   };

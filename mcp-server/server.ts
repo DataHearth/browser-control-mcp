@@ -154,6 +154,7 @@ pageTools.register(
   {
     description: `
     Read the structure of the webpage of a tab, as an indented tree of its elements: role, name, state and a reference such as [ref=k3x9-12].
+    With text or role, only list the elements that match, under what is around them: quicker than the whole tree of a large page.
     The user must grant access to each site: when access is missing, an error says that a dialog was opened.
     Form fields come with their values, except those that the page marks as passwords, one-time codes or payment details: these say "value hidden".
     Iframes are listed but not read.
@@ -176,13 +177,30 @@ pageTools.register(
         .describe(
           "Only read this element and what it contains. A reference comes from a previous call, and is lost when the page changes"
         ),
+      text: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .optional()
+        .describe(
+          'Only list what has this text in its name, its value or its placeholder, whatever the case and the accents. Plain text of the page is only searched with the filter "all"'
+        ),
+      role: z
+        .string()
+        .regex(/^[a-z]+$/i)
+        .max(30)
+        .optional()
+        .describe(
+          "Only list the elements of this role, as the tree writes it: button, link, textbox, checkbox, combobox, heading, iframe..."
+        ),
       offset: z
         .number()
         .int()
         .min(0)
         .default(0)
         .describe(
-          "Only to go on with a tree that was cut: the offset given by the previous call, with the same tabId, filter and ref"
+          "Only to go on with a tree that was cut: the offset given by the previous call, with the same other arguments"
         ),
     },
     onlyLooks: true,
@@ -195,14 +213,27 @@ pageTools.register(
     },
   },
   async (request) => {
-    const page = await browserApi.readPage(request);
+    const isSearch = request.text !== undefined || request.role !== undefined;
+    const page = await browserApi.readPage({
+      cmd: isSearch ? "search-page" : "read-page",
+      ...request,
+    });
     const { width, height, scrollX, scrollY, pageWidth, pageHeight } =
       page.viewport;
     const summary = [
       describePage(page),
       `Visible part: ${width}x${height} CSS pixels at (${scrollX}, ${scrollY}), of a page of ${pageWidth}x${pageHeight}`,
-      `Elements listed: ${page.elementCount}`,
+      isSearch
+        ? `Matches: ${page.elementCount}`
+        : `Elements listed: ${page.elementCount}`,
     ];
+    if (isSearch && page.tree === "" && !page.isTruncated) {
+      summary.push(
+        request.filter === "all"
+          ? "Nothing matches. Iframes are not searched."
+          : 'Nothing matches among the links, buttons, fields, headings and landmarks. The filter "all" searches the rest, but not the iframes.'
+      );
+    }
     if (page.nextOffset !== undefined) {
       summary.push(
         `The tree is cut here because of its size. Call this tool again with offset=${page.nextOffset} for what follows, or with ref for one part.`

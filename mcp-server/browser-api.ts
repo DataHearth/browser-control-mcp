@@ -21,6 +21,7 @@ import type {
   PageScrolledExtensionMessage,
   PressKeyServerMessage,
   ReadPageServerMessage,
+  SearchPageServerMessage,
   ReadRequestBodyServerMessage,
   ReadTabConsoleServerMessage,
   ReadTabRequestsServerMessage,
@@ -407,12 +408,9 @@ export class BrowserAPI {
   }
 
   async readPage(
-    request: Omit<ReadPageServerMessage, "cmd">
+    request: ReadPageServerMessage | SearchPageServerMessage
   ): Promise<PageElementsExtensionMessage> {
-    const correlationId = this.sendMessageToExtension({
-      cmd: "read-page",
-      ...request,
-    });
+    const correlationId = this.sendMessageToExtension(request);
     return await this.waitForResponse(
       correlationId,
       "page-elements",

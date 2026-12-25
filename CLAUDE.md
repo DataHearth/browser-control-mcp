@@ -91,6 +91,7 @@ A tab opened by an action is adopted when it is created during the wait of that 
 - Go through shadow roots with `shadowRootOf()` and `pathOf()`, never `element.shadowRoot` or `assignedSlot`: these hide the closed ones, whose links and forms a click follows all the same
 - `hasSecretValue()` decides which values are hidden. It only knows what the page marks (type, `autocomplete`, masked text): the texts shown to the user must not promise more
 - A tree longer than one answer goes on with `offset`
+- `text` and `role` search what the tree shows, never an address nor a hidden value: a match must not reveal what the tree hides
 - jsdom has no layout: check a change to what is rendered, or to what an action does, in a real Firefox
 
 ### Page actions
@@ -104,7 +105,7 @@ The eight tools have `enabledByDefault: false` and `actsOnPages: true`, which ch
 - Firefox selects nothing for the events of a script: `page-paragraph.ts` does it for the third press of a triple click, checked against a real mouse
 - `run-page-actions` runs in the server, one message per step, so that no check of the extension can be skipped. Register a tool with `pageTools.register()` to allow it there, never `upload-page-files`: an approval of the batch must not cover the sending of files. A result that the assistant must read before it goes on sets `needsLook`
 - `page-drag.ts` sends the events of HTML drag and drop, or those of a mouse when nothing is draggable. The page gets no data that the isolated world puts in a `DataTransfer`: fill it through `wrappedJSObject`
-- An older extension ignores the fields that it does not know: an option that changes what an action does is a command of its own (`insert-text`), which it refuses
+- An older extension ignores the fields that it does not know: an option that changes what an action does is a command of its own (`insert-text`, `search-page`), which it refuses
 - `waitForNavigation()` listens before the action starts. The element is then described again (`describeElement()`), since frameworks update the page after the events
 - The preparation shares one deadline, the effect has another: their sum must stay below `ACTION_RESPONSE_TIMEOUT_MS` in `mcp-server/browser-api.ts`, or an action happens after the server gave up
 - Firefox only applies `:hover` to the real pointer. Each move of ours puts an attribute, random per document, on the path of the element, and `page-hover.ts` rewrites `:hover` in the rules as `:is(:hover, [attribute])`: same weight, same place. Never add nor remove a rule of the page, and change nothing before the first move

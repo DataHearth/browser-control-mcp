@@ -1070,9 +1070,45 @@ export function focusedElement(): Element | null {
 
 /* The tree */
 
+interface Search {
+  matches(role: string | undefined, texts: string[]): boolean;
+}
+
+// Without case nor accents, which people leave out
+const simplify = (text: string): string =>
+  collapseSpaces(text.normalize("NFD").replace(/\p{M}/gu, "")).toLowerCase();
+
+/**
+ * Creates the search of a role, of a text or of both, if any was asked for
+ */
+export function createSearch({
+  text,
+  role: wantedRole,
+}: Pick<ReadPageOptions, "text" | "role">): Search | undefined {
+  if (text === undefined && wantedRole === undefined) {
+    return undefined;
+  }
+  const wantedText = simplify(text ?? "");
+  return {
+    matches: (role, texts) =>
+      (wantedRole === undefined || role === wantedRole.toLowerCase()) &&
+      (wantedText === "" ||
+        texts.some((text) => simplify(text).includes(wantedText))),
+  };
+}
+
+// The line of an element that a search left out, until something in it matches
+interface Heading {
+  depth: number;
+  content: string;
+  isWritten: boolean;
+  above: Heading | null;
+}
+
 interface Frame {
   children: Iterator<Node, undefined>;
   depth: number;
+  heading: Heading | null;
   showsText: boolean;
   isTextWritten: boolean;
   // Ends the line of text being gathered
@@ -1100,7 +1136,8 @@ export class TreeWriter {
   constructor(
     private filter: ReadPageOptions["filter"],
     private maxLength: number,
-    private offset: number
+    private offset: number,
+    private search?: Search
   ) {}
 
   get tree(): string {
@@ -1113,6 +1150,7 @@ export class TreeWriter {
       {
         children: [root][Symbol.iterator]() as Iterator<Node, undefined>,
         depth: 0,
+        heading: null,
         showsText: false,
         isTextWritten: false,
         isBlock: true,
@@ -1132,7 +1170,7 @@ export class TreeWriter {
       if (done) {
         stack.pop();
         if (frame.isBlock) {
-          this.flushText(frame.depth);
+          this.flushText(frame);
         }
       } else if (++visited > MAX_VISITED_NODES) {
         this.isTruncated = true;
@@ -1229,14 +1267,17 @@ export class TreeWriter {
     }
 
     if (isBlock || isWritten) {
-      this.flushText(parent.depth);
+      this.flushText(parent);
     }
     const values = isWritten ? valueOf(element, tag, role ?? "") : [];
+    let { heading } = parent;
     if (isWritten) {
       const placeholder = element.getAttribute("placeholder")?.trim();
-      const isWithinLimit = this.writeLine(
-        parent.depth,
-        [
+      heading = {
+        depth: parent.depth,
+        isWritten: false,
+        above: parent.heading,
+        content: [
           role ?? "generic",
           ...(name ? [quote(name.text)] : []),
           `[ref=${referenceOf(element)}]`,
@@ -1255,9 +1296,17 @@ export class TreeWriter {
           ...values,
           ...linkTargetOf(element, tag),
         ].join(" "),
-        1
-      );
-      if (!isWithinLimit) {
+      };
+      const isMatch =
+        this.search?.matches(role ?? "generic", [
+          name?.text ?? "",
+          placeholder ?? "",
+          // Without what the tree adds to them
+          ...values
+            .filter((value) => value !== "value hidden")
+            .map((value) => value.replace(/^\w+=/, "")),
+        ]) ?? true;
+      if (isMatch && !this.writeHeading(heading, true)) {
         return null;
       }
     }
@@ -1279,6 +1328,7 @@ export class TreeWriter {
     return {
       children: flatChildren(element),
       depth: parent.depth + (isWritten ? 1 : 0),
+      heading,
       showsText:
         this.filter === "all" && rendering === "rendered" && !isTextWritten,
       isTextWritten,
@@ -1298,15 +1348,35 @@ export class TreeWriter {
     }
   }
 
-  private flushText(depth: number): void {
+  private flushText({ depth, heading }: Frame): void {
     const text = collapseSpaces(this.pendingText);
     this.pendingText = "";
+    if (
+      text === "" ||
+      !(this.search?.matches(undefined, [text]) ?? true) ||
+      !this.writeHeading(heading)
+    ) {
+      return;
+    }
     for (let start = 0; start < text.length; start += MAX_TEXT_LINE_LENGTH) {
       const part = text.slice(start, start + MAX_TEXT_LINE_LENGTH);
-      if (!this.writeLine(depth, `text ${quote(part)}`)) {
+      const matchCount = this.search && start === 0 ? 1 : 0;
+      if (!this.writeLine(depth, `text ${quote(part)}`, matchCount)) {
         return;
       }
     }
+  }
+
+  // Writes a line that may have waited for a match, after those of what is around it
+  private writeHeading(heading: Heading | null, isMatch = false): boolean {
+    if (!heading || heading.isWritten) {
+      return true;
+    }
+    heading.isWritten = true;
+    return (
+      this.writeHeading(heading.above) &&
+      this.writeLine(heading.depth, heading.content, isMatch ? 1 : 0)
+    );
   }
 
   private writeLine(depth: number, content: string, elementCount = 0): boolean {

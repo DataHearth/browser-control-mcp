@@ -22,6 +22,7 @@ import { getElement, watchDeparture } from "./page-target";
 import {
   clip,
   collapseSpaces,
+  createSearch,
   isHiddenByAncestor,
   lineOf,
   MAX_TITLE_LENGTH,
@@ -41,7 +42,8 @@ function readPage(options: ReadPageOptions): PageSnapshot {
   const writer = new TreeWriter(
     options.filter,
     options.maxLength,
-    options.offset ?? 0
+    options.offset ?? 0,
+    createSearch(options)
   );
   if (options.ref !== undefined) {
     const element = resolveReference(options.ref);

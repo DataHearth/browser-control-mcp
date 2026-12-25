@@ -2,6 +2,9 @@ export interface ReadPageOptions {
   expectedOrigin: string;
   filter: "interactive" | "all";
   ref?: string;
+  // Only what matches, and what is around it
+  text?: string;
+  role?: string;
   // Leaves out the beginning of the tree: the nextOffset of the previous part
   offset?: number;
   maxLength: number;

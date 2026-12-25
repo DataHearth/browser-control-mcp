@@ -451,7 +451,11 @@ test("rejects pending requests as soon as the extension disconnects", async () =
 const slowCalls: [string, number, () => Promise<unknown>][] = [
   ["tab-content", 10000, () => api.getTabContent(1, 0)],
   ["find-highlight-result", 10000, () => api.findHighlight(1, "a")],
-  ["page-elements", 10000, () => api.readPage({ tabId: 1, filter: "all" })],
+  [
+    "page-elements",
+    10000,
+    () => api.readPage({ cmd: "read-page", tabId: 1, filter: "all" }),
+  ],
   [
     "window-resized",
     10000,
@@ -606,10 +610,18 @@ test("sends the options of the commands", async () => {
     button: "left",
     count: 2,
   } as const;
+  const read = {
+    cmd: "read-page",
+    tabId: 1,
+    filter: "interactive",
+    ref: "a-1",
+  } as const;
+  const search = { ...read, cmd: "search-page", text: "Save" } as const;
   const calls = [
     api.openTab("https://example.com", { newWindow: true, width: 800 }),
     api.navigateTab({ tabId: 1, action: "goto", url: "https://example.com" }),
-    api.readPage({ tabId: 1, filter: "interactive", ref: "a-1" }),
+    api.readPage(read),
+    api.readPage(search),
     api.captureScreenshot(1, "png", 70, 1, region),
     api.performAction(click),
     api.scrollPage({ tabId: 1, direction: "up", amount: 10 }),
@@ -632,7 +644,8 @@ test("sends the options of the commands", async () => {
       action: "goto",
       url: "https://example.com",
     },
-    { cmd: "read-page", tabId: 1, filter: "interactive", ref: "a-1" },
+    read,
+    search,
     {
       cmd: "capture-screenshot",
       tabId: 1,

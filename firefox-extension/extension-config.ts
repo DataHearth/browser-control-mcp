@@ -200,6 +200,7 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "navigate-tab": "navigate-browser-tab",
   "resize-window": "resize-browser-window",
   "read-page": "read-page-elements",
+  "search-page": "read-page-elements",
   "click-element": "click-page-element",
   "hover-element": "hover-page-element",
   "drag-element": "drag-page-element",

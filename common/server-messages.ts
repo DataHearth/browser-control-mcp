@@ -94,6 +94,15 @@ export interface ReadPageServerMessage extends ServerMessageBase {
   offset?: number;
 }
 
+// Only reads the elements that have this text or this role, with what is around them. Not an
+// option of "read-page": an extension that does not know it yet would give the whole tree.
+export interface SearchPageServerMessage
+  extends Omit<ReadPageServerMessage, "cmd"> {
+  cmd: "search-page";
+  text?: string;
+  role?: string;
+}
+
 // An element by its reference, or the one at a point of the visible part of the page, in CSS
 // pixels
 export type MouseTarget = { ref: string } | { x: number; y: number };
@@ -252,6 +261,7 @@ export type ServerMessage =
   | NavigateTabServerMessage
   | ResizeWindowServerMessage
   | ReadPageServerMessage
+  | SearchPageServerMessage
   | ClickElementServerMessage
   | HoverElementServerMessage
   | DragElementServerMessage

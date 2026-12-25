@@ -19,9 +19,9 @@ beforeEach(() => {
 });
 
 it("injects the agent, then calls it for the origin that was checked", async () => {
-  expect(await readPage({ ...request, ref: "abc-1", offset: 7 })).toEqual(
-    snapshot
-  );
+  const search = { ref: "abc-1", text: "Save", role: "button" };
+  const searching = { ...request, ...search, cmd: "search-page" } as const;
+  expect(await readPage({ ...searching, offset: 7 })).toEqual(snapshot);
   expect(permissions.contains).toHaveBeenCalledWith({
     origins: ["https://example.com/*"],
   });
@@ -35,7 +35,7 @@ it("injects the agent, then calls it for the origin that was checked", async () 
   expect(readPageMock).toHaveBeenCalledWith({
     expectedOrigin: "https://example.com:8443",
     filter: "all",
-    ref: "abc-1",
+    ...search,
     offset: 7,
     maxLength: 50000,
   });

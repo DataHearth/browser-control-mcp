@@ -571,3 +571,58 @@ describe("page agent", () => {
     });
   });
 });
+
+describe("search", () => {
+  const search = (options: Partial<ReadPageOptions>) =>
+    linesOf(
+      `<nav aria-label="Menu"><a href="/needle">Réglages</a><a href="/">Home</a></nav>
+       <main><button>Save  all</button><input aria-label="Code" value="Zebra 9">
+       <input aria-label="Card" type="password" value="Zebra 4"><input aria-label="City" placeholder="Paris">
+       <p>The total is <b>42</b></p></main>`,
+      options
+    );
+
+  it("should only list what matches, under what is around it", () => {
+    expect(search({ text: "REGLAGES" })).toEqual([
+      'navigation "Menu" #',
+      `  link "Réglages" # href="${location.origin}/needle"`,
+    ]);
+    expect(search({ role: "link" })).toHaveLength(3);
+    expect(search({ text: "home", role: "link" })).toHaveLength(2);
+    expect(search({ text: "home", role: "button" })).toEqual([""]);
+  });
+
+  it("should search names, values and placeholders, but neither secrets nor addresses", () => {
+    expect(search({ text: "save all" })).toHaveLength(2);
+    expect(search({ text: "paris" })).toHaveLength(2);
+    expect(search({ text: "zebra" }).join()).toMatch(/"Code"/);
+    expect(search({ text: "zebra" }).join()).not.toMatch(/"Card"/);
+    for (const text of ["needle", "hidden", "value=", "ref"]) {
+      expect(search({ text })).toEqual([""]);
+    }
+  });
+
+  it("should search the text of the page with the whole tree", () => {
+    expect(search({ text: "total is 42" })).toEqual([""]);
+    expect(search({ text: "total is 42", filter: "all" })).toEqual([
+      "main #",
+      '  text "The total is 42"',
+    ]);
+  });
+
+  it("should count what matches, and go on where it was cut", () => {
+    document.body.innerHTML = `<main>${"<button>Edit</button><a href='#'>Other</a>".repeat(9)}</main>`;
+    expect(read({ text: "edit" }).elementCount).toBe(9);
+    document.body.insertAdjacentHTML("beforeend", "<p>No edit here</p>");
+    expect(read({ text: "edit", filter: "all" }).elementCount).toBe(10);
+    const whole = read({ text: "edit" }).tree;
+    const parts: string[] = [];
+    for (let offset: number | undefined = 0; offset !== undefined; ) {
+      const part = read({ text: "edit", offset, maxLength: 60 });
+      parts.push(part.tree);
+      offset = part.nextOffset;
+    }
+    expect(parts.length).toBeGreaterThan(2);
+    expect(parts.join("\n")).toBe(whole);
+  });
+});

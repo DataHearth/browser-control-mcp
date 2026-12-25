@@ -106,6 +106,7 @@ export class MessageHandler {
         });
         break;
       case "read-page":
+      case "search-page":
         await this.client.sendResourceToServer({
           resource: "page-elements",
           correlationId: req.correlationId,
