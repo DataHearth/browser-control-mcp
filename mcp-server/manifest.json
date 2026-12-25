@@ -133,6 +133,18 @@
     {
       "name": "capture-tab-screenshot",
       "description": "Capture a screenshot of the visible area of a browser tab, or of a part of it (requires per-tab user consent)"
+    },
+    {
+      "name": "read-tab-console",
+      "description": "Read the console messages and the errors of a webpage, to debug it (off by default, requires user consent)"
+    },
+    {
+      "name": "read-tab-requests",
+      "description": "Read the network requests of a webpage, to debug it (off by default, requires user consent)"
+    },
+    {
+      "name": "read-request-body",
+      "description": "Read what a request sent or received, on this computer (localhost) only (off by default, requires user consent)"
     }
   ]
 }

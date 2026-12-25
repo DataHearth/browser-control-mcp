@@ -7,10 +7,15 @@ import {
   getSecret,
 } from "./extension-config";
 import {
-  grantCaptureConsent,
-  revokeCaptureConsent,
-  showConsentGrantedFeedback,
+  followConsentNavigation,
+  handleButtonClick,
+  restoreButton,
 } from "./capture-consent";
+import {
+  endAllCaptures,
+  endCapturesOfTab,
+  followCaptures,
+} from "./debug-captures";
 import { forgetHoverStyles } from "./hover-styles";
 import { removeOwnTab } from "./own-tabs";
 
@@ -52,26 +57,42 @@ function followSecretChanges(clients: WebsocketClient[]) {
 // Clicking the toolbar button is what makes Firefox grant "activeTab" for that tab, which is
 // the permission screenshot capture runs on. Track the grant so the message handler can tell
 // the server whether a capture will be allowed, and follow the browser in dropping it when the
-// tab navigates or closes.
-function initCaptureConsentTracking() {
-  browser.browserAction.onClicked.addListener(async (tab) => {
-    if (tab.id === undefined) {
-      return;
-    }
-    grantCaptureConsent(tab.id, tab.url);
-    await showConsentGrantedFeedback(tab.id);
-  });
-
-  browser.tabs.onUpdated.addListener(
-    (tabId) => {
-      revokeCaptureConsent(tabId);
-    },
-    { properties: ["url"] }
+// tab navigates or closes. The consent to debugging is given there too: see capture-consent.ts.
+function followToolbarButton() {
+  browser.browserAction.onClicked.addListener((tab) =>
+    handleButtonClick(tab, (tabId) =>
+      endCapturesOfTab(tabId, "the user stopped it with the toolbar button")
+    )
   );
 
-  browser.tabs.onRemoved.addListener((tabId) => {
-    revokeCaptureConsent(tabId);
+  browser.tabs.onUpdated.addListener(
+    (tabId, { url }) => {
+      if (url !== undefined) {
+        followConsentNavigation(tabId, url);
+      }
+      void restoreButton(tabId);
+    },
+    { properties: ["url", "status"] }
+  );
+}
+
+// The functions that a capture puts in a page would fail once the extension is gone: it takes them
+// away first. While this listener is there, Firefox leaves the moment of an update to it.
+function endCapturesBeforeReload() {
+  browser.runtime.onUpdateAvailable.addListener(reloadExtension);
+  browser.runtime.onMessage.addListener((message, sender) => {
+    const isOptionsPage =
+      sender.id === browser.runtime.id &&
+      sender.url?.startsWith(browser.runtime.getURL("options.html"));
+    if (isOptionsPage && message?.type === "reload-extension") {
+      return reloadExtension();
+    }
   });
+}
+
+async function reloadExtension(): Promise<void> {
+  await endAllCaptures("the extension was restarted");
+  browser.runtime.reload();
 }
 
 async function initExtension() {
@@ -94,7 +115,9 @@ initExtension()
     }
     const ports = [...WS_PORT_RANGE, ...(await getExtraPorts())];
     followSecretChanges(ports.map((port) => initClient(port, secret)));
-    initCaptureConsentTracking();
+    followToolbarButton();
+    followCaptures();
+    endCapturesBeforeReload();
     browser.tabs.onRemoved.addListener((tabId) => {
       removeOwnTab(tabId);
       forgetHoverStyles(tabId);

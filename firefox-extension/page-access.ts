@@ -78,15 +78,21 @@ async function checkForUrlPermission(
     if (isErrorPage(await waitForIcon(tabId))) {
       throw createErrorPageError(tabId);
     }
-    // Open the options page with a URL parameter to request permission:
-    const optionsUrl = browser.runtime.getURL("options.html");
-    const urlWithParams = `${optionsUrl}?requestUrl=${encodeURIComponent(url)}`;
-
-    await browser.tabs.create({ url: urlWithParams });
+    await openPermissionDialog(url);
     throw new Error(
       `The user has not yet granted permission to access "${getSite(
         url
       )}". A dialog is now being opened to request permission. If the user grants permission, you can try the request again.`
     );
   }
+}
+
+/**
+ * Opens the options page on the dialog that asks the user for access to the site of a URL
+ */
+export async function openPermissionDialog(url: string): Promise<void> {
+  const optionsUrl = browser.runtime.getURL("options.html");
+  await browser.tabs.create({
+    url: `${optionsUrl}?requestUrl=${encodeURIComponent(url)}`,
+  });
 }

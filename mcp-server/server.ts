@@ -5,18 +5,15 @@ import { isAbsolute } from "path";
 import type {
   ActionDoneExtensionMessage,
   MouseTarget,
-  NavigationAction,
-  PageState,
-  TabNavigatedExtensionMessage,
 } from "@browser-control-mcp/common";
 import { BrowserAPI } from "./browser-api";
+import { registerDebuggingTools } from "./debugging-tools";
 import { type FileToUpload, readFilesToUpload } from "./files-to-upload";
+import { describeNavigation, describePage, quote } from "./page-text";
 import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 
 dayjs.extend(relativeTime);
-
-const MAX_QUOTE_LENGTH = 2000;
 
 const mcpServer = new McpServer({
   name: "BrowserControl",
@@ -107,30 +104,12 @@ mcpServer.registerTool(
       content: [
         {
           type: "text",
-          text: `${describeNavigation(action, result)} ${describePage(result)}`,
+          text: `${describeNavigation(action, tabId, result)} ${describePage(result)}`,
         },
       ],
     };
   }
 );
-
-function describeNavigation(
-  action: NavigationAction,
-  { tabId, hasMoved, isComplete, isErrorPage }: TabNavigatedExtensionMessage
-): string {
-  if (!isComplete) {
-    return `Tab ${tabId} is still loading after 20 seconds: its page may be incomplete, or still the previous one.`;
-  }
-  if (!hasMoved && (action === "back" || action === "forward")) {
-    return `Tab ${tabId} did not move: its history has no page to go ${action} to.`;
-  }
-  if (isErrorPage) {
-    return `The page could not be loaded: tab ${tabId} shows an error page of Firefox.`;
-  }
-  return hasMoved
-    ? `Tab ${tabId} finished loading.`
-    : `Tab ${tabId} did not move: the address gave no page to show (such as a download), or the page prevented it.`;
-}
 
 mcpServer.registerTool(
   "resize-browser-window",
@@ -236,31 +215,6 @@ mcpServer.registerTool(
     };
   }
 );
-
-function describePage({
-  url = "",
-  title = "",
-}: Pick<PageState, "url" | "title">): string {
-  return `URL: ${quote(url)}, title: ${quote(title)}`;
-}
-
-// Text of a page, as a JSON string that cannot break the line, hide characters, nor contain what
-// a reference looks like. The page agent quotes the same way: see firefox-extension/page-tree.ts.
-function quote(text: string): string {
-  const clipped =
-    text.length > MAX_QUOTE_LENGTH
-      ? `${text.slice(0, MAX_QUOTE_LENGTH)}…`
-      : text;
-  return JSON.stringify(clipped).replace(
-    /(?![\u200c\u200d])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|\[(?=\s*ref\s*=)/giu,
-    (character) =>
-      Array.from(
-        { length: character.length },
-        (_, index) =>
-          `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`
-      ).join("")
-  );
-}
 
 const OWN_TABS_ONLY =
   "Only works in tabs opened with open-browser-tab, or by a previous action in one of them: the user's own tabs are never touched.";
@@ -1015,6 +969,7 @@ mcpServer.tool(
 );
 
 const browserApi = new BrowserAPI();
+registerDebuggingTools(mcpServer, browserApi);
 browserApi.init().catch((err) => {
   console.error("Browser API init error", err);
   process.exit(1);

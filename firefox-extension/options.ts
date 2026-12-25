@@ -235,6 +235,17 @@ async function handleToolToggle(event: Event) {
   }
 
   try {
+    // Before anything asynchronous: Firefox only takes this from a click
+    const { permissions } =
+      AVAILABLE_TOOLS.find(({ id }) => id === toolId) ?? {};
+    if (
+      isEnabled &&
+      permissions &&
+      !(await browser.permissions.request({ permissions }))
+    ) {
+      checkbox.checked = false;
+      return;
+    }
     await setToolEnabled(toolId, isEnabled);
     // No status message displayed
   } catch (error) {
@@ -355,8 +366,8 @@ async function savePorts(event: MouseEvent) {
     // Save to storage
     await setExtraPorts(ports);
 
-    // Reload the extension:
-    browser.runtime.reload();
+    // The background page ends the captures first
+    await browser.runtime.sendMessage({ type: "reload-extension" });
   } catch (error) {
     console.error("Error saving ports:", error);
     portsStatusElement.textContent =
@@ -423,7 +434,9 @@ async function loadAuditLog() {
 
       // Tool name
       const toolCell = document.createElement("td");
-      toolCell.textContent = getToolNameById(entry.toolId);
+      toolCell.textContent =
+        getToolNameById(entry.toolId) +
+        (entry.action ? ` (${entry.action})` : "");
       row.appendChild(toolCell);
 
       // Timestamp
@@ -519,9 +532,13 @@ async function showPermissionRequest(url: string) {
   const site = getSite(url);
   const hostPattern = getHostPattern(url);
   const toolSettings = await getAllToolSettings();
-  const actionTools = AVAILABLE_TOOLS.filter(
-    ({ id, actsOnPages }) => actsOnPages && toolSettings[id]
-  ).map(({ name }) => name);
+  const toolsTurnedOn = AVAILABLE_TOOLS.filter(({ id }) => toolSettings[id]);
+  const actionTools = toolsTurnedOn
+    .filter(({ actsOnPages }) => actsOnPages)
+    .map(({ name }) => name);
+  const debuggingTools = toolsTurnedOn
+    .filter(({ debugsPages }) => debugsPages)
+    .map(({ name }) => name);
 
   // Show the modal and hide the main content
   const modal = document.getElementById("permission-modal") as HTMLDivElement;
@@ -543,6 +560,9 @@ async function showPermissionRequest(url: string) {
     "This will allow the extension to interact with every page of this host, on every port, as requested by the MCP server. It can read their text, their links and what their form fields contain." +
     (actionTools.length > 0
       ? ` It will also let the MCP server act on these pages, in the tabs it opened, with the tools you turned on: ${actionTools.join(", ")}.`
+      : "") +
+    (debuggingTools.length > 0
+      ? ` In the tabs it opened, and in those that you allow with the toolbar button, it will also let the MCP server read what happens behind these pages, such as console messages and network requests to this host, with the tools you turned on: ${debuggingTools.join(", ")}. Not every secret in them can be recognized and hidden.`
       : "");
 
   // Show modal and blur main content

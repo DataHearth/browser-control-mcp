@@ -186,6 +186,50 @@ export interface ScrollPageServerMessage extends ServerMessageBase {
   amount?: number;
 }
 
+export type CaptureAction = "start" | "read" | "stop";
+
+export interface ReadTabConsoleServerMessage extends ServerMessageBase {
+  cmd: "read-tab-console";
+  tabId: number;
+  action: CaptureAction;
+  // Only with "start". The user is asked to do it in a tab that the server did not open
+  reload?: boolean;
+  // The others only with "read". "warning" gives the errors too
+  level?: "error" | "warning" | "all";
+  contains?: string;
+  // The nextCursor of an earlier answer: only the entries that came after it
+  after?: number;
+  limit?: number;
+}
+
+export interface ReadTabRequestsServerMessage extends ServerMessageBase {
+  cmd: "read-tab-requests";
+  tabId: number;
+  action: CaptureAction;
+  // Only with "start", as is "host"
+  reload?: boolean;
+  // One of the otherHosts of an earlier answer: opens the dialog that asks the user for access to
+  // it, then fails with an error that says so
+  host?: string;
+  // The others only with "read"
+  failedOnly?: boolean;
+  // Compared with the masked URL
+  urlContains?: string;
+  after?: number;
+  limit?: number;
+  // The details of that request, in a "request-details" answer. Goes without the filters
+  requestId?: string;
+}
+
+export interface ReadRequestBodyServerMessage extends ServerMessageBase {
+  cmd: "read-request-body";
+  tabId: number;
+  requestId: string;
+  part: "request" | "response";
+  // In characters
+  offset?: number;
+}
+
 export type ServerMessage =
   | OpenTabServerMessage
   | CloseTabsServerMessage
@@ -207,6 +251,9 @@ export type ServerMessage =
   | PressKeyServerMessage
   | CheckUploadServerMessage
   | UploadFilesServerMessage
-  | ScrollPageServerMessage;
+  | ScrollPageServerMessage
+  | ReadTabConsoleServerMessage
+  | ReadTabRequestsServerMessage
+  | ReadRequestBodyServerMessage;
 
 export type ServerMessageRequest = ServerMessage & { correlationId: string };

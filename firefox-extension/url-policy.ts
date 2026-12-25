@@ -51,6 +51,13 @@ export function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
+ * Gets the origin of a web page, or undefined for any other page
+ */
+export function getWebOrigin(url: string | undefined): string | undefined {
+  return url && /^https?:/i.test(url) ? new URL(url).origin : undefined;
+}
+
+/**
  * Gets the site that a host permission covers: a scheme and a host, on every port. Firefox
  * grants a pattern with a port, but such a pattern matches no page.
  */

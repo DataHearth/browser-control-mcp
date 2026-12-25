@@ -46,6 +46,13 @@ This is a monorepo with three main components:
 - `firefox-extension/page-hover.ts`, `hover-styles.ts`, `hover-selectors.ts`: The styles of `:hover` under the pointer: in the page, then from the style sheets of other sites
 - `firefox-extension/page-target.ts`, `page-mouse.ts`, `page-click.ts`, `page-drag.ts`, `page-fields.ts`, `page-keys.ts`, `page-caret.ts`, `page-focus-order.ts`, `page-upload.ts`, `page-scroll.ts`: The same, in the page
 - `mcp-server/files-to-upload.ts`: Which files may be sent, and their reading
+- `mcp-server/debugging-tools.ts`, `mcp-server/page-text.ts`: The three debugging tools, and the quoting of page text in the answers
+- `firefox-extension/debug-captures.ts`, `capture-log.ts`, `capture-consent.ts`: Captures of the console and of the requests: who may have them, when they end, what the toolbar button does
+- `firefox-extension/console-capture.ts`, `console-messages.ts`: The console, seen from the background script
+- `firefox-extension/console-hook.ts`, `console-agent.ts`, `console-values.ts`: The same, in the page
+- `firefox-extension/request-capture.ts`, `request-bodies.ts`: The requests and their bodies
+- `firefox-extension/redaction.ts`: Hides secrets in URLs, headers and texts
+- `firefox-extension/hidden-marks.ts`: Numbers the long random values that are hidden
 - `common/server-messages.ts`: Messages sent from server to extension
 - `common/extension-messages.ts`: Messages sent from extension to server
 
@@ -112,6 +119,25 @@ A misled assistant must not send private files, so each step comes before the ne
 4. `upload-files` with the content, checked again in the page. The page never gets a path
 
 Only `upload-page-files` reaches file fields: the other actions, drops included, refuse them.
+
+### Debugging captures
+
+The three tools have `enabledByDefault: false` and `debugsPages: true`, which changes the text of the permission dialog. At start and at each read, in this order: toggle, permission, `checkTabAccess()`, then own tab or consent of the toolbar button, and the origin.
+
+- A capture belongs to a tab and an origin, and only lives in the memory of its object. Every end goes through `endCapture()`: a new reason to end one must call it, and nothing may keep a copy, in a log included
+- Mask before anything is stored, not when it is read, through `redaction.ts` only, whose regular expressions must stay linear on hostile input. It does not recognize every secret: the texts shown to the user must say so
+- In a text, `maskText()` sets the URLs aside before the other masks, or these take `auth.js:3:33` for a secret. `maskJson()` masks in place: a parsed and rebuilt text would show other numbers than the server sent
+- Nothing names a domain of the deny list: `hideDeniedUrls()` for the console, whose agent does not know the list, `showUrl()` for the requests. A change of the list or of the permissions applies to what is already stored
+- Only long random values get a number, `(hidden#3)`: on a value that one can guess, such as a password, a mark that repeats would confirm the guess. `HiddenMarks` keeps keyed hashes, never the values, and the hashes stay in the extension. No space in a mark: `hideDeniedUrls()` would take it for the end of the URL
+- Every string that a page may have written goes through `quote()` in `debugging-tools.ts`, one line per entry. The comments of `common/extension-messages.ts` tell the few that it did not
+- The observed page must not break: nothing of ours may throw into it, nor run its code (getters, proxies, `toString`) to describe a value. `waive()` in `console-values.ts` is only for what cannot be a proxy, and what is not read must not look empty. The page never gets an object of the content script, whose properties it may not read
+- `console-hook.ts` runs in the page's world, because the functions of a content script throw once the extension is gone. For the same reason, the captures end before the extension reloads
+- A read first asks the agent for what it still holds (`console-flush`): the timers of a tab that is not in front take a second
+- Registered content scripts have no tab filter: in the other tabs of the origin, the agent leaves as soon as the background says that its tab is not the one. `handleAgentMessage()` only listens to the main frame of a captured tab, on its origin
+- The listeners of `webRequest` only read. The one with `"blocking"`, needed by `filterResponseData()`, exists only for loopback requests of a loopback page while `read-request-body` is on, and passes every byte on before copying it
+- Firefox grants `webRequest` and `webRequestBlocking` without a dialog: the description of the toggle is the consent, and must say all that is read
+- Consents to a screenshot and to debugging are separate: a click on the button gives what was asked for on that tab, and the button's title must say what it will do
+- Check a change to the hook, to the agent or to the filters in a real Firefox: jsdom has neither Xray wrappers nor `webRequest`
 
 ### Settings storage
 

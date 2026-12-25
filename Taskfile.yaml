@@ -58,6 +58,8 @@ tasks:
       - dist/background.js
       - dist/options.js
       - dist/page-agent.js
+      - dist/console-agent.js
+      - dist/console-hook.js
       - dist/options.css
     cmd: npm run build
 

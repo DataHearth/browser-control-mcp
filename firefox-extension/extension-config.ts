@@ -19,10 +19,19 @@ export interface ToolInfo {
   enabledByDefault: boolean;
   // Whether it sends events to pages: a site's permission then allows more than reading it
   actsOnPages?: boolean;
+  // Whether it reads what happens in pages, beyond what they show: the same
+  debugsPages?: boolean;
+  // Asked by the click that turns it on. Firefox grants these without any dialog, so that the
+  // description must say what they allow
+  permissions?: ("webRequest" | "webRequestBlocking")[];
 }
 
 const PAGE_ACTION_SCOPE =
   "Only works in the tabs it opened, on the sites you granted access to, including those you already granted";
+
+const DEBUGGING_SCOPE =
+  "Only works after a capture is started, in the tabs it opened, or in a tab that you allow with the toolbar button, on the sites you granted access to, including those you already granted. " +
+  "Values that look like secrets are hidden first, but not all of them can be recognized, and the rest goes to the assistant. A capture is kept in memory only";
 
 export const AVAILABLE_TOOLS: ToolInfo[] = [
   {
@@ -152,6 +161,29 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
     enabledByDefault: false,
     actsOnPages: true,
   },
+  {
+    id: "read-tab-console",
+    name: "Read Tab Console",
+    description: `Allows the MCP server to read what web pages write in their console, with their errors, which can hold any data that a page works with. ${DEBUGGING_SCOPE}`,
+    enabledByDefault: false,
+    debugsPages: true,
+  },
+  {
+    id: "read-tab-requests",
+    name: "Read Tab Requests",
+    description: `Allows the MCP server to read the network requests of web pages: address, method, type, status, size, duration, errors and headers. The values in the addresses and most headers, cookies and authorizations included, are always hidden. To turn it on also lets the extension observe the requests to these sites, for which Firefox asks nothing. ${DEBUGGING_SCOPE}`,
+    enabledByDefault: false,
+    debugsPages: true,
+    permissions: ["webRequest"],
+  },
+  {
+    id: "read-request-body",
+    name: "Read Request Body",
+    description: `Allows the MCP server to read what the pages of this computer (localhost) send to it and receive from it: the text content of their requests and of the answers, made while this is on and "Read Tab Requests" captures them. Never for any other site. To turn it on also lets the extension intercept requests, which it only uses to copy these answers, and for which Firefox asks nothing. ${DEBUGGING_SCOPE}`,
+    enabledByDefault: false,
+    debugsPages: true,
+    permissions: ["webRequest", "webRequestBlocking"],
+  },
 ];
 
 // Map command names to tool IDs
@@ -177,6 +209,9 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "check-upload": "upload-page-files",
   "upload-files": "upload-page-files",
   "scroll-page": "scroll-page",
+  "read-tab-console": "read-tab-console",
+  "read-tab-requests": "read-tab-requests",
+  "read-request-body": "read-request-body",
 };
 
 // Storage schema for tool settings
@@ -190,6 +225,8 @@ export interface AuditLogEntry {
   command: string;
   timestamp: number;
   url?: string;
+  // For the tools that have several
+  action?: string;
 }
 
 // Up to 1.5.3, everything was stored in a single "config" object
@@ -201,7 +238,7 @@ interface LegacyConfig {
   auditLog?: AuditLogEntry[];
 }
 
-function toolStorageKey(toolId: string): string {
+export function toolStorageKey(toolId: string): string {
   return `toolEnabled:${toolId}`;
 }
 
@@ -361,9 +398,15 @@ export async function setDomainDenyList(domains: string[]): Promise<void> {
  * It rejects when the list cannot be read, so that callers do not act on the page
  */
 export async function isDomainInDenyList(url: string): Promise<boolean> {
+  return isDeniedBy(await getDomainDenyList(), url);
+}
+
+/**
+ * Checks if a domain is in a deny list that was read before
+ */
+export function isDeniedBy(denyList: string[], url: string): boolean {
   // "example.com." is the same site as "example.com"
   const domain = new URL(url).hostname.toLowerCase().replace(/\.$/, "");
-  const denyList = await getDomainDenyList();
   return denyList.some((deniedDomain) => {
     const denied = deniedDomain.toLowerCase();
     return domain === denied || domain.endsWith(`.${denied}`);

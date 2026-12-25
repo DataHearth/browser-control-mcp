@@ -151,6 +151,139 @@ export interface PageScrolledExtensionMessage extends ExtensionMessageBase {
   element?: string;
 }
 
+// The answer to "start" and "stop"
+export interface CaptureStateExtensionMessage extends ExtensionMessageBase {
+  resource: "capture-state";
+  tabId: number;
+  capture: "console" | "requests";
+  // "already-started" keeps what was captured so far, "not-started" answers a needless "stop"
+  state: "started" | "already-started" | "stopped" | "not-started";
+  // The page after the reload that was asked for, with a masked URL
+  page?: PageState;
+  // The reload that was asked for is up to the user, whose tab it is
+  needsUserReload: boolean;
+}
+
+// What the captures return is masked by the extension, but still written by pages: every string
+// below is untrusted, unless its comment says otherwise
+
+export interface CapturedEntries {
+  tabId: number;
+  // Of the page that the tab shows now, masked
+  url: string;
+  // To pass as "after" to get only what comes next
+  nextCursor: number;
+  // Whether more entries than those returned are there already, after nextCursor
+  hasMore: boolean;
+  // Entries after the asked cursor that were not kept: too many of them, too fast, or for a site
+  // that the user does not allow any more
+  droppedCount: number;
+}
+
+export interface ConsoleEntry {
+  number: number;
+  // In milliseconds since the epoch
+  time: number;
+  // Not from the page
+  kind:
+    | "console"
+    | "uncaught-error"
+    | "unhandled-rejection"
+    | "resource-error"
+    | "csp-violation";
+  // Not from the page. The method of the console, for that kind only
+  method?: string;
+  // Not from the page
+  level: "error" | "warning" | "info" | "log" | "debug";
+  text: string;
+  // Whether the text was cut
+  isTruncated: boolean;
+  // Address, line and column, when they are known
+  source?: string;
+  // One call a line
+  stack?: string;
+}
+
+export interface ConsoleEntriesExtensionMessage
+  extends ExtensionMessageBase,
+    CapturedEntries {
+  resource: "console-entries";
+  entries: ConsoleEntry[];
+}
+
+export interface CapturedRequest {
+  // Missing while the request is under way: it gets one when it ends, and those under way are
+  // returned again each time, after the others
+  number?: number;
+  // Not from the page, as are the state, the type and the error
+  id: string;
+  // In milliseconds since the epoch
+  time: number;
+  method: string;
+  url: string;
+  type: string;
+  state: "pending" | "done" | "redirected" | "failed";
+  status?: number;
+  // With the state "redirected"
+  redirectUrl?: string;
+  isFromCache: boolean;
+  // Of the body as it was sent, in bytes, when the server announced it
+  size?: number;
+  durationMs?: number;
+  error?: string;
+  // The page or the frame that made the request
+  initiator?: string;
+  isFromFrame: boolean;
+}
+
+export interface TabRequestsExtensionMessage
+  extends ExtensionMessageBase,
+    CapturedEntries {
+  resource: "tab-requests";
+  requests: CapturedRequest[];
+  // Requests under way that match but are not returned, for want of room
+  unlistedPendingCount: number;
+  // Since the start of the capture, requests to domains of the deny list
+  deniedCount: number;
+  // Sites that the page contacted, such as "https://api.example.com", whose requests are not seen:
+  // the user did not grant access to them
+  otherHosts: string[];
+}
+
+export interface CapturedHeader {
+  name: string;
+  // "(hidden)" unless the header is known to be harmless
+  value: string;
+}
+
+export interface RequestDetailsExtensionMessage extends ExtensionMessageBase {
+  resource: "request-details";
+  tabId: number;
+  request: CapturedRequest;
+  requestHeaders: CapturedHeader[];
+  responseHeaders: CapturedHeader[];
+  // In milliseconds since the start of the request, when they were reached
+  timing: { sentMs?: number; answeredMs?: number; endedMs?: number };
+  // The bodies that read-request-body can return
+  hasRequestBody: boolean;
+  hasResponseBody: boolean;
+}
+
+export interface RequestBodyExtensionMessage extends ExtensionMessageBase {
+  resource: "request-body";
+  tabId: number;
+  requestId: string;
+  part: "request" | "response";
+  contentType?: string;
+  text: string;
+  // In characters, of what was kept
+  totalLength: number;
+  // Where the next part of the text starts, when there is one
+  nextOffset?: number;
+  // Whether the end of the body was not kept: it is larger than the limit, or still coming
+  isTruncated: boolean;
+}
+
 export type ExtensionMessage =
   | TabContentExtensionMessage
   | TabsExtensionMessage
@@ -166,7 +299,12 @@ export type ExtensionMessage =
   | PageElementsExtensionMessage
   | ActionDoneExtensionMessage
   | UploadCheckedExtensionMessage
-  | PageScrolledExtensionMessage;
+  | PageScrolledExtensionMessage
+  | CaptureStateExtensionMessage
+  | ConsoleEntriesExtensionMessage
+  | TabRequestsExtensionMessage
+  | RequestDetailsExtensionMessage
+  | RequestBodyExtensionMessage;
 
 export interface ExtensionError {
   resource: "error";

@@ -12,11 +12,17 @@ import {
 } from "./extension-config";
 import { hasCaptureConsent, markTabAsAwaitingConsent } from "./capture-consent";
 import { getCaptureRect } from "./capture-region";
+import {
+  readCapturedBody,
+  readTabConsole,
+  readTabRequests,
+} from "./debug-captures";
 import { navigateTab, openTab } from "./navigation";
 import { resizeWindow } from "./own-windows";
 import { checkTabAccess } from "./page-access";
 import { checkUpload, performAction, scrollPage } from "./page-actions";
 import { readPage } from "./page-reader";
+import { getWebOrigin } from "./url-policy";
 
 // Time to let a newly foregrounded tab paint before capturing it
 const TAB_PAINT_DELAY_MS = 250;
@@ -139,6 +145,24 @@ export class MessageHandler {
           ...(await scrollPage(req)),
         });
         break;
+      case "read-tab-console":
+        await this.client.sendResourceToServer({
+          correlationId: req.correlationId,
+          ...(await readTabConsole(req)),
+        });
+        break;
+      case "read-tab-requests":
+        await this.client.sendResourceToServer({
+          correlationId: req.correlationId,
+          ...(await readTabRequests(req)),
+        });
+        break;
+      case "read-request-body":
+        await this.client.sendResourceToServer({
+          correlationId: req.correlationId,
+          ...(await readCapturedBody(req)),
+        });
+        break;
       default:
         const _exhaustiveCheck: never = req;
         console.error("Invalid message received:", req);
@@ -160,11 +184,17 @@ export class MessageHandler {
     }
 
     const toolId = COMMAND_TO_TOOL_ID[req.cmd];
+    const isDebugging =
+      req.cmd === "read-tab-console" ||
+      req.cmd === "read-tab-requests" ||
+      req.cmd === "read-request-body";
     const auditEntry = {
       toolId,
       command: req.cmd,
       timestamp: Date.now(),
-      url: contextUrl,
+      // Only the site: these tools mask the rest of the address too
+      url: isDebugging ? getWebOrigin(contextUrl) : contextUrl,
+      ...(isDebugging && { action: "action" in req ? req.action : "read" }),
     };
 
     await addAuditLogEntry(auditEntry).catch((error) => {
@@ -364,7 +394,7 @@ export class MessageHandler {
     }
 
     if (!hasCaptureConsent(tabId, tab.url)) {
-      await markTabAsAwaitingConsent(tabId);
+      await markTabAsAwaitingConsent(tab, "screenshot");
       throw new Error(
         `The user has not authorized screenshots of tab ${tabId} ("${
           tab.title ?? tab.url

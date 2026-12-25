@@ -4,7 +4,12 @@
   "version": "1.5.3",
   "description": "An extension that allows a local MCP server to perform actions on the browser.",
   "permissions": ["tabs", "tabGroups", "history", "storage", "activeTab"],
-  "optional_permissions": ["*://*/*", "find"],
+  "optional_permissions": [
+    "*://*/*",
+    "find",
+    "webRequest",
+    "webRequestBlocking"
+  ],
   "background": {
     "scripts": ["dist/background.js"]
   },

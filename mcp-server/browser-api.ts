@@ -7,6 +7,8 @@ import type {
   ExtensionMessage,
   BrowserTab,
   BrowserHistoryItem,
+  CaptureStateExtensionMessage,
+  ConsoleEntriesExtensionMessage,
   ServerMessage,
   TabContentExtensionMessage,
   ServerMessageRequest,
@@ -19,11 +21,17 @@ import type {
   PageScrolledExtensionMessage,
   PressKeyServerMessage,
   ReadPageServerMessage,
+  ReadRequestBodyServerMessage,
+  ReadTabConsoleServerMessage,
+  ReadTabRequestsServerMessage,
+  RequestBodyExtensionMessage,
+  RequestDetailsExtensionMessage,
   ResizeWindowServerMessage,
   ScreenshotRegion,
   ScrollPageServerMessage,
   SelectOptionsServerMessage,
   TabNavigatedExtensionMessage,
+  TabRequestsExtensionMessage,
   TypeTextServerMessage,
   UploadedFile,
   UploadFilesServerMessage,
@@ -51,6 +59,8 @@ const NAVIGATION_RESPONSE_TIMEOUT_MS = 25000;
 // Above the time that the extension itself takes at most, about 23 seconds: see the timeouts of
 // firefox-extension/page-actions.ts, and the wait for an icon in page-access.ts.
 const ACTION_RESPONSE_TIMEOUT_MS = 25000;
+// Starting a capture may reload the page, which is waited for as a navigation is
+const CAPTURE_RESPONSE_TIMEOUT_MS = 30000;
 
 // Keep these equal to their counterparts in firefox-extension/client.ts.
 const PROTOCOL = "browser-control-mcp:v2";
@@ -91,6 +101,11 @@ type ActionServerMessage =
   | SelectOptionsServerMessage
   | PressKeyServerMessage
   | UploadFilesServerMessage;
+
+type CaptureServerMessage = (
+  | ReadTabConsoleServerMessage
+  | ReadTabRequestsServerMessage
+) & { action: "start" | "stop" };
 
 export class BrowserAPI {
   private peer: ExtensionPeer | null = null;
@@ -457,6 +472,81 @@ export class BrowserAPI {
       correlationId,
       "page-scrolled",
       ACTION_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async changeCapture(
+    request: CaptureServerMessage
+  ): Promise<CaptureStateExtensionMessage> {
+    const correlationId = this.sendMessageToExtension(request);
+    return await this.waitForResponse(
+      correlationId,
+      "capture-state",
+      CAPTURE_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async readConsole(
+    request: Omit<ReadTabConsoleServerMessage, "cmd" | "action" | "reload">
+  ): Promise<ConsoleEntriesExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "read-tab-console",
+      action: "read",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "console-entries",
+      PAGE_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async readRequests(
+    request: Omit<
+      ReadTabRequestsServerMessage,
+      "cmd" | "action" | "reload" | "host" | "requestId"
+    >
+  ): Promise<TabRequestsExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "read-tab-requests",
+      action: "read",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "tab-requests",
+      PAGE_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async readRequestDetails(
+    tabId: number,
+    requestId: string
+  ): Promise<RequestDetailsExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "read-tab-requests",
+      action: "read",
+      tabId,
+      requestId,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "request-details",
+      PAGE_RESPONSE_TIMEOUT_MS
+    );
+  }
+
+  async readRequestBody(
+    request: Omit<ReadRequestBodyServerMessage, "cmd">
+  ): Promise<RequestBodyExtensionMessage> {
+    const correlationId = this.sendMessageToExtension({
+      cmd: "read-request-body",
+      ...request,
+    });
+    return await this.waitForResponse(
+      correlationId,
+      "request-body",
+      PAGE_RESPONSE_TIMEOUT_MS
     );
   }
 

@@ -54,6 +54,7 @@ const mockBrowser = {
     goBack: jest.fn(),
     goForward: jest.fn(),
     reload: jest.fn(),
+    sendMessage: jest.fn().mockResolvedValue(undefined),
     onCreated: { addListener: jest.fn(), removeListener: jest.fn() },
     onUpdated: { addListener: jest.fn(), removeListener: jest.fn() },
     onRemoved: { addListener: jest.fn(), removeListener: jest.fn() },
@@ -66,6 +67,7 @@ const mockBrowser = {
   browserAction: {
     setBadgeText: jest.fn().mockResolvedValue(undefined),
     setBadgeBackgroundColor: jest.fn().mockResolvedValue(undefined),
+    setTitle: jest.fn().mockResolvedValue(undefined),
     onClicked: { addListener: jest.fn() },
   },
   tabGroups: {
@@ -91,8 +93,17 @@ const mockBrowser = {
   },
   permissions: {
     contains: jest.fn(),
+    getAll: jest.fn(),
+    request: jest.fn(),
+    onRemoved: { addListener: jest.fn() },
+  },
+  contentScripts: {
+    register: jest.fn(),
   },
   runtime: {
+    id: "extension@test",
+    onMessage: { addListener: jest.fn(), removeListener: jest.fn() },
+    sendMessage: jest.fn(),
     getURL: jest.fn(),
     getManifest: jest.fn().mockReturnValue({}),
     openOptionsPage: jest.fn(),
@@ -143,6 +154,8 @@ if (typeof Element !== "undefined") {
     styleSheets: [],
   });
   Object.defineProperty(CSSStyleSheet.prototype, "media", {
+    // The test files of a process share this prototype
+    configurable: true,
     get(this: CSSStyleSheet) {
       const owner = this.ownerNode as HTMLStyleElement | null;
       return { mediaText: owner?.media ?? "" };

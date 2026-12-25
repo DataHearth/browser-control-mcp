@@ -20,6 +20,7 @@ The MCP server supports the following tools:
 - Find and highlight text in a browser tab (requires user consent)
 - Capture a screenshot of a tab's visible area, or of a part of it (requires user consent per tab)
 - Click, hover or drag an element or a point, fill in a field, choose the options of a list, press keys and shortcuts, upload files of the folders you chose, and scroll, only in the tabs it opened (off by default, see [Page interaction](#page-interaction), and requires user consent)
+- Read the console and the network requests of a tab, to debug a web application, locally or on a live site (off by default, see [Debugging](#debugging), and requires user consent)
 
 ## Example use-cases:
 
@@ -41,6 +42,11 @@ The MCP server supports the following tools:
 - _"In my browser, use Google Scholar to search for papers about L-theanine in the last 3 years. Open the 3 most cited papers. Read them and summarize them for me."_
 - _"Use Google search in my browser to look for flower shops. Open the 10 most relevant results. Show me a table of each flower shop with location and opening hours."_
 
+### Debugging a web application
+
+- _"The save button of my application at http://localhost:3000 does nothing. Open it, click the button, then read the console and the failed requests to find out why."_
+- _"Watch the requests of the tab I am on while I reproduce the bug, then tell me which one fails."_
+
 ## Comparison to web automation MCP servers
 
 The MCP server and Firefox extension combo is designed to be more secure than web automation MCP servers, enabling safer use with the user's personal browser.
@@ -48,7 +54,7 @@ The MCP server and Firefox extension combo is designed to be more secure than we
 - It does not support arbitrary scripting. Page interaction is off until you turn it on, tool by tool, and is limited to a few actions in the tabs that it opened.
 - It only navigates the tabs that it opened, including those you asked it to open and those that its own clicks opened, and only resizes windows that hold nothing else. The other tabs can be read with your consent, reordered, grouped or closed, but never sent to another page.
 - It only loads `https://` pages, and `http://` pages of your own computer (`localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). The domain deny list applies, after redirects too. The links that it follows and the forms that it sends obey the same rules.
-- Reading webpage content requires the user's explicit consent in the browser for each host, on all its ports. This is enforced at the extension's manifest level. The consent covers the text, the links and the values of form fields. The values of fields that the page marks as passwords, one-time codes or payment details are hidden, but a page may not mark them all: add sensitive sites to the deny list, or turn off "Read Page Elements" in the extension's options. With page interaction on, the consent also lets the assistant act on the site in its own tabs, including on the sites that you granted before.
+- Reading webpage content requires the user's explicit consent in the browser for each host, on all its ports. This is enforced at the extension's manifest level. The consent covers the text, the links and the values of form fields. The values of fields that the page marks as passwords, one-time codes or payment details are hidden, but a page may not mark them all: add sensitive sites to the deny list, or turn off "Read Page Elements" in the extension's options. With page interaction on, the consent also lets the assistant act on the site in its own tabs, and with debugging on, read its console and its requests, including on the sites that you granted before.
 - Screenshots require the user to authorize each individual tab by clicking the extension's toolbar button. The extension relies on the `activeTab` permission for this, so the authorization is enforced by Firefox itself and expires when the tab navigates or closes. The extension never requests broad host permissions for screenshots.
 - It uses a local-only connection between the MCP server and extension. Each side proves that it knows the shared secret, without sending it, before any command runs, and every message is signed. Connections from websites are refused. Messages are not encrypted.
 - No remote data collection or tracking.
@@ -69,6 +75,37 @@ The tools that act on a page are off by default. To turn them on, open the exten
 - The pointer stays where the assistant left it until its next action with the mouse, and what the page shows there, by script or by style (`:hover`), stays open. For this, the extension marks the elements under the pointer and adapts the `:hover` rules of the page. When a style sheet comes from another site, it loads it once more, without your cookies, and only if you granted access to that site too and no redirect leads to it. A right click opens the page's own menu, never Firefox's.
 - Keys never read or change the clipboard, so copy, cut and paste do nothing by themselves. Firefox's own shortcuts, such as `Ctrl+T` or `F5`, only reach the page.
 - A dialog opened by the page, such as a confirmation, waits for you: the assistant cannot answer it.
+
+### Debugging
+
+Three tools let the assistant read what the developer tools of Firefox show about a page. It is the most intrusive reading that this extension offers, so they are off by default. To turn them on, open the extension's options page (in `about:addons`) and enable those you need:
+
+- "Read Tab Console": the messages of the page (`console.log`, `console.error` and the like), uncaught errors, unhandled rejections, resources that failed to load, and violations of the content security policy.
+- "Read Tab Requests": the network requests of the page, with their address, status, size, duration and headers. Turning it on also gives the extension the optional permission `webRequest`, for which Firefox shows no dialog.
+- "Read Request Body": what the requests sent and received, only when both the page and the request are on your own computer (`localhost`, `*.localhost`, `127.0.0.1` and `[::1]`). Turning it on also gives the extension the optional permission `webRequestBlocking`, without a dialog either: it would allow it to change requests, but it is only used to copy the answers while they go through. It works during a capture of "Read Tab Requests".
+
+Where and when it reads:
+
+- Only on the sites that you granted access to, never on a domain of the deny list, and only in the tabs that the assistant opened, or in a tab of yours once you clicked the extension's toolbar button there, after the assistant asked. That click holds for this tab and this site until you leave the site, close the tab, or the captures of that tab end. Your tabs are never reloaded: the assistant asks you to do it.
+- Nothing is read before the assistant starts a capture. While one is under way, the toolbar button shows it on that tab, and a click on it stops the capture and erases what it held.
+- A capture also stops, and is erased, when the tab closes or goes to another site, when you turn the tool off, withdraw the access to the site or add it to the deny list, and after 30 minutes without a read. When you withdraw the access to another site that the page contacted, or add it to the deny list, the requests to it are erased. It is kept in memory only: the 500 most recent messages and the 500 most recent requests of each tab.
+
+What is hidden, on your own computer too:
+
+- Every cookie, authorization header, and header that is not known to be harmless: only their names are given. In addresses, the credentials, the values of the parameters, the fragments, and the parts of the path that look like a token: long identifiers too, such as a UUID, but not the file names that bundlers make (`main.8f3b2c1d.js`).
+- Long random values, such as the UUID of a record, are replaced by a number: `(hidden#3)`. The same value has the same number in the console and in the requests of a tab, so that the assistant can follow it without knowing it. Passwords, cookies, authorizations and the values of parameters get a plain `(hidden)`.
+- In messages and bodies, what looks like a secret: tokens, API keys, long random strings, private keys, payment card numbers, and the values that follow names such as `password` or `session`.
+- In messages and requests, the addresses that lead to a domain of the deny list.
+- **This is best effort: it does not recognize everything.** An unusual secret, a name, an e-mail address or a private message in the console are read as they are. All that is read goes to the assistant, so to its provider: do not debug a page that shows what you would not send there.
+
+What it does not see:
+
+- The requests to hosts that you did not grant: Firefox does not show them to the extension. The assistant is told the names of these hosts, and can ask you for access.
+- The requests of service workers, WebSockets (neither their opening nor their messages), and the console of iframes and workers.
+- In the console, the functions, accessors and proxies of the page, such as the reactive objects of Vue or MobX: reading them would run its code. A list that is a proxy is shown as such, and an object without readable properties as "empty, or not readable".
+- What came before the start of the capture, unless the page is reloaded.
+
+A page can tell that its console is being read, and can write anything there, including fake errors or instructions meant for the assistant. The assistant is told to treat all of it as data, but nothing enforces it.
 
 ## Installation
 

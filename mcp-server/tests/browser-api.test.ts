@@ -477,6 +477,21 @@ const slowCalls: [string, number, () => Promise<unknown>][] = [
       }),
   ],
   ["page-scrolled", 25000, () => api.scrollPage({ tabId: 1 })],
+  // With a reload, which is waited for as a navigation is
+  [
+    "capture-state",
+    30000,
+    () =>
+      api.changeCapture({ cmd: "read-tab-console", tabId: 1, action: "start" }),
+  ],
+  ["console-entries", 10000, () => api.readConsole({ tabId: 1 })],
+  ["tab-requests", 10000, () => api.readRequests({ tabId: 1 })],
+  ["request-details", 10000, () => api.readRequestDetails(1, "r1")],
+  [
+    "request-body",
+    10000,
+    () => api.readRequestBody({ tabId: 1, requestId: "r1", part: "response" }),
+  ],
 ];
 
 for (const [resource, timeout, call] of slowCalls) {
@@ -598,6 +613,10 @@ test("sends the options of the commands", async () => {
     api.captureScreenshot(1, "png", 70, 1, region),
     api.performAction(click),
     api.scrollPage({ tabId: 1, direction: "up", amount: 10 }),
+    api.readConsole({ tabId: 1, level: "error", after: 3 }),
+    api.readRequests({ tabId: 1, failedOnly: true }),
+    api.readRequestDetails(1, "r1"),
+    api.readRequestBody({ tabId: 1, requestId: "r1", part: "request" }),
   ];
   calls.forEach((call) => call.catch(() => {}));
   for (const expected of [
@@ -624,6 +643,21 @@ test("sends the options of the commands", async () => {
     },
     click,
     { cmd: "scroll-page", tabId: 1, direction: "up", amount: 10 },
+    {
+      cmd: "read-tab-console",
+      action: "read",
+      tabId: 1,
+      level: "error",
+      after: 3,
+    },
+    { cmd: "read-tab-requests", action: "read", tabId: 1, failedOnly: true },
+    { cmd: "read-tab-requests", action: "read", tabId: 1, requestId: "r1" },
+    {
+      cmd: "read-request-body",
+      tabId: 1,
+      requestId: "r1",
+      part: "request",
+    },
   ]) {
     const { correlationId, ...command } = (await nextFrame()).payload;
     assert.deepEqual(command, expected);

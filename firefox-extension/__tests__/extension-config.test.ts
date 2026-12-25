@@ -282,7 +282,7 @@ describe("tools without a stored value", () => {
 
   afterEach(() => jest.restoreAllMocks());
 
-  it("should be enabled, except those that act on pages", async () => {
+  it("should be enabled, except those that act on pages or debug them", async () => {
     const settings = getDefaultToolSettings();
     const disabled = Object.keys(settings).filter((id) => !settings[id]);
     expect(disabled).toEqual([
@@ -294,9 +294,14 @@ describe("tools without a stored value", () => {
       "press-page-key",
       "upload-page-files",
       "scroll-page",
+      "read-tab-console",
+      "read-tab-requests",
+      "read-request-body",
     ]);
     expect(
-      AVAILABLE_TOOLS.filter((tool) => tool.actsOnPages).map(({ id }) => id)
+      AVAILABLE_TOOLS.filter(
+        (tool) => tool.actsOnPages || tool.debugsPages
+      ).map(({ id }) => id)
     ).toEqual(disabled);
   });
 
