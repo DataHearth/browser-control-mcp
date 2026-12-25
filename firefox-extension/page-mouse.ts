@@ -2,13 +2,19 @@
  * The pointer of the page agent: where to put it to act on an element, and its events. Firefox
  * does the default actions of those it follows for a script, such as those of a click.
  */
-import type { ActionResult, MouseTarget } from "./page-agent-types";
+import type {
+  ActionResult,
+  Modifier,
+  MouseTarget,
+  Point,
+} from "./page-agent-types";
 import {
   forgetRoots,
   getUnreadStyles,
   pointedElement,
   pointTo,
 } from "./page-hover";
+import { replaceInPage } from "./page-overrides";
 import {
   checkUsable,
   controlOf,
@@ -33,11 +39,6 @@ import {
   tagOf,
   textOf,
 } from "./page-tree";
-
-export interface Point {
-  x: number;
-  y: number;
-}
 
 // Where to put the pointer to act on an element
 export interface Spot extends Point {
@@ -274,25 +275,22 @@ export async function withPointerCapture<T>(
   const native = Element.prototype;
   const replace = <R>(name: CaptureMethod, method: (element: Element) => R) =>
     // The page may keep it, and call it on anything
-    function (this: Element, pointerId: number) {
+    function (this: unknown, pointerId: unknown) {
       return isActing && pointerId === POINTER_ID && this instanceof Element
         ? method(this)
-        : (native[name] as (pointerId: number) => unknown).call(
-            this,
-            pointerId
-          );
+        : Reflect.apply(native[name], this, [pointerId]);
     };
-  const restore = replaceInPage({
-    setPointerCapture: replace("setPointerCapture", (element) => {
-      wantedCaptor = element;
-    }),
-    releasePointerCapture: replace("releasePointerCapture", (element) => {
-      wantedCaptor = wantedCaptor === element ? undefined : wantedCaptor;
-    }),
-    hasPointerCapture: replace(
-      "hasPointerCapture",
-      (element) => wantedCaptor === element
-    ),
+  const restore = replaceInPage(Element.prototype, {
+    setPointerCapture: () =>
+      replace("setPointerCapture", (element) => {
+        wantedCaptor = element;
+      }),
+    releasePointerCapture: () =>
+      replace("releasePointerCapture", (element) => {
+        wantedCaptor = wantedCaptor === element ? undefined : wantedCaptor;
+      }),
+    hasPointerCapture: () =>
+      replace("hasPointerCapture", (element) => wantedCaptor === element),
   });
   try {
     return await action();
@@ -302,34 +300,6 @@ export async function withPointerCapture<T>(
     captor = undefined;
     restore();
   }
-}
-
-function replaceInPage(
-  methods: Record<CaptureMethod, (pointerId: number) => unknown>
-): () => void {
-  const { exportFunction } = globalThis as {
-    exportFunction?: (method: object, target: object) => object;
-  };
-  const { wrappedJSObject: prototype } = Element.prototype as {
-    wrappedJSObject?: Element;
-  };
-  const undo: (() => void)[] = [];
-  if (exportFunction && prototype) {
-    for (const [name, method] of Object.entries(methods)) {
-      const own = Object.getOwnPropertyDescriptor(prototype, name);
-      // Some pages freeze it
-      if (own?.configurable) {
-        const value = exportFunction(method, prototype);
-        Object.defineProperty(prototype, name, { ...own, value });
-        undo.push(() => Object.defineProperty(prototype, name, own));
-      }
-    }
-  }
-  return () => {
-    for (const restore of undo) {
-      restore();
-    }
-  };
 }
 
 function followCapture(point: Point): void {
@@ -382,6 +352,23 @@ export function startMouseAction(
 ): (note?: string) => ActionResult {
   const describe = startAction(element);
   return (note) => ({ ...describe(note), unreadStyles: getUnreadStyles() });
+}
+
+let heldModifiers: Modifier[] = [];
+
+/**
+ * Holds keys of the keyboard down during an action of the mouse
+ */
+export async function withModifiers<T>(
+  modifiers: Modifier[],
+  action: () => Promise<T>
+): Promise<T> {
+  heldModifiers = modifiers;
+  try {
+    return await action();
+  } finally {
+    heldModifiers = [];
+  }
 }
 
 // A button of the mouse that is down
@@ -554,6 +541,10 @@ export function createMouseInit<T extends MouseEventInit>(
     clientY: y,
     screenX: Math.round(mozInnerScreenX + x),
     screenY: Math.round(mozInnerScreenY + y),
+    ctrlKey: heldModifiers.includes("ctrl"),
+    shiftKey: heldModifiers.includes("shift"),
+    altKey: heldModifiers.includes("alt"),
+    metaKey: heldModifiers.includes("meta"),
     ...init,
   };
 }

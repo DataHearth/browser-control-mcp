@@ -1,4 +1,5 @@
-import { createAgentCall, readPage } from "../page-reader";
+import { createAgentCall } from "../agent-calls";
+import { readPage } from "../page-reader";
 import { mockBrowser, setStorage } from "./setup";
 
 const { permissions, tabs } = mockBrowser;
@@ -19,9 +20,12 @@ beforeEach(() => {
 });
 
 it("injects the agent, then calls it for the origin that was checked", async () => {
-  const search = { ref: "abc-1", text: "Save", role: "button" };
+  const search = { text: "Save", role: "button" };
   const searching = { ...request, ...search, cmd: "search-page" } as const;
-  expect(await readPage({ ...searching, offset: 7 })).toEqual(snapshot);
+  expect(await readPage({ ...searching, offset: 7 })).toEqual({
+    ...snapshot,
+    isFrame: false,
+  });
   expect(permissions.contains).toHaveBeenCalledWith({
     origins: ["https://example.com/*"],
   });
@@ -35,10 +39,102 @@ it("injects the agent, then calls it for the origin that was checked", async () 
   expect(readPageMock).toHaveBeenCalledWith({
     expectedOrigin: "https://example.com:8443",
     filter: "all",
+    ref: undefined,
     ...search,
     offset: 7,
     maxLength: 50000,
   });
+});
+
+describe("a frame", () => {
+  const SITE = "https://pay.test";
+  let origin: string | undefined;
+  let found: object | undefined;
+  // The scripts that ran, as "<frame> <method>"
+  let calls: string[];
+
+  beforeEach(() => {
+    origin = SITE;
+    found = { frameId: 40, url: `${SITE}/form` };
+    calls = [];
+    tabs.executeScript.mockImplementation(
+      async (_tabId, { file, code, frameId = 0 }) => {
+        const [, method = file ? "inject" : "origin"] =
+          /PageAgent\.(\w+)\(/.exec(code ?? "") ?? [];
+        calls.push(`${frameId} ${method}`);
+        switch (method) {
+          case "origin":
+            if (origin === undefined) {
+              throw new Error("Missing host permission for the tab or frames");
+            }
+            return [origin];
+          case "findFrame":
+            return [{ ok: true, value: found }];
+          default:
+            return [{ ok: true, value: snapshot }];
+        }
+      }
+    );
+  });
+
+  const read = (ref = "abc-1") => readPage({ ...request, ref });
+
+  it("is read by its reference in the page around it", async () => {
+    expect((await read()).isFrame).toBe(true);
+    expect(calls).toEqual([
+      "0 inject",
+      "0 findFrame",
+      "40 origin",
+      "40 inject",
+      "40 readPage",
+    ]);
+    const [, { code, matchAboutBlank }] = tabs.executeScript.mock.lastCall!;
+    expect(matchAboutBlank).toBe(true);
+    expect(code).toContain(`"expectedOrigin":"${SITE}"`);
+    expect(code).not.toContain("abc-1");
+  });
+
+  it("is found again by the references that it gave", async () => {
+    found = undefined;
+    expect((await read(`abc-1@${(40).toString(36)}`)).isFrame).toBe(true);
+    expect(calls).toEqual([
+      "40 origin",
+      "40 inject",
+      "40 findFrame",
+      "40 readPage",
+    ]);
+  });
+
+  it("needs the access to its own site, which the user is asked for", async () => {
+    permissions.contains.mockImplementation(
+      async ({ origins }) => origins[0] !== `${SITE}/*`
+    );
+    await expect(read()).rejects.toThrow(/not yet granted.*pay\.test/);
+    expect(tabs.create).toHaveBeenCalledTimes(1);
+    // Firefox says where it is, but the page around does not
+    found = { frameId: 40 };
+    await expect(read()).rejects.toThrow(/not yet granted.*pay\.test/);
+    expect(calls).not.toContain("40 inject");
+  });
+
+  it("is not read on a domain of the deny list", async () => {
+    setStorage({ domainDenyList: ["pay.test"] });
+    await expect(read()).rejects.toThrow(/deny list/);
+    expect(calls).not.toContain("40 origin");
+    found = { frameId: 40, url: "https://example.com/redirects" };
+    await expect(read()).rejects.toThrow(/deny list/);
+    expect(calls).not.toContain("40 inject");
+    expect(tabs.create).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "null"])(
+    "is not read when its site is %s",
+    async (own) => {
+      origin = own;
+      await expect(read()).rejects.toThrow(/That frame cannot be read/);
+      expect(calls).not.toContain("40 inject");
+    }
+  );
 });
 
 it("does not touch a page of the deny list", async () => {
@@ -94,7 +190,7 @@ it("passes on the errors of the agent", async () => {
 
 it("explains that the page changed when the agent is gone", async () => {
   tabs.executeScript.mockResolvedValue([undefined]);
-  await expect(readPage(request)).rejects.toThrow(/try again/);
+  await expect(readPage(request)).rejects.toThrow(/read the page again/);
 });
 
 it("gives a call up once its deadline is over", () => {

@@ -610,6 +610,11 @@ test("sends the options of the commands", async () => {
     button: "left",
     count: 2,
   } as const;
+  const modifiedClick = {
+    ...click,
+    cmd: "click-with-modifiers" as const,
+    modifiers: ["ctrl" as const],
+  };
   const read = {
     cmd: "read-page",
     tabId: 1,
@@ -624,6 +629,7 @@ test("sends the options of the commands", async () => {
     api.readPage(search),
     api.captureScreenshot(1, "png", 70, 1, region),
     api.performAction(click),
+    api.performAction(modifiedClick),
     api.scrollPage({ tabId: 1, direction: "up", amount: 10 }),
     api.readConsole({ tabId: 1, level: "error", after: 3 }),
     api.readRequests({ tabId: 1, failedOnly: true }),
@@ -655,6 +661,7 @@ test("sends the options of the commands", async () => {
       region,
     },
     click,
+    modifiedClick,
     { cmd: "scroll-page", tabId: 1, direction: "up", amount: 10 },
     {
       cmd: "read-tab-console",

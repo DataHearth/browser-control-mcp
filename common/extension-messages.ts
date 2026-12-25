@@ -97,6 +97,8 @@ export interface WindowResizedExtensionMessage extends ExtensionMessageBase {
 export interface PageElementsExtensionMessage extends ExtensionMessageBase {
   resource: "page-elements";
   tabId: number;
+  // Whether all of this is about a frame of the page
+  isFrame?: boolean;
   url: string;
   title: string;
   tree: string;
@@ -130,6 +132,8 @@ export interface ActionDoneExtensionMessage extends ExtensionMessageBase {
   note?: string;
   // Missing when the action closed the tab
   page?: PageState;
+  // Whether the frame of the element went to another page, but not the tab
+  hasFrameMoved?: boolean;
   openedTabs: OpenedTab[];
   // The address that the element leads to, when no tab went anywhere
   unopenedUrl?: string;

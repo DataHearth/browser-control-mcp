@@ -4,8 +4,10 @@
  */
 import type {
   ActionResult,
+  Modifier,
   MouseButton,
   MouseTarget,
+  NewTab,
   TargetInfo,
 } from "./page-agent-types";
 import {
@@ -20,6 +22,7 @@ import {
   release,
   type Spot,
   startMouseAction,
+  withModifiers,
   withPointerCapture,
 } from "./page-mouse";
 import {
@@ -34,7 +37,8 @@ import {
   withFocusEvents,
 } from "./page-target";
 import { selectParagraph } from "./page-paragraph";
-import { lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
+import { watchPopups } from "./page-popups";
+import { isLink, lineOf, pathOf, referenceOf, tagOf } from "./page-tree";
 
 export function inspectClick({
   target,
@@ -43,11 +47,12 @@ export function inspectClick({
   target: MouseTarget;
   button: MouseButton;
 }): TargetInfo {
-  const { element, hit } = locate(target);
+  const { element, hit, x, y } = locate(target);
   return {
     ref: referenceOf(element),
     element: lineOf(element),
     targetUrl: button === "left" ? getClickUrl(pathOf(hit)) : undefined,
+    points: [{ x, y }],
   };
 }
 
@@ -55,12 +60,14 @@ export async function click({
   target,
   button,
   count,
+  modifiers,
   expectedRef,
   expectedTargetUrl,
 }: {
   target: MouseTarget;
   button: MouseButton;
   count: 1 | 2 | 3;
+  modifiers: Modifier[];
   expectedRef: string;
   expectedTargetUrl?: string;
 }): Promise<ActionResult> {
@@ -79,14 +86,49 @@ export async function click({
   }
 
   const describe = startMouseAction(element);
-  return withPointerCapture(async () => {
+  watchPopups();
+  const act = async () => {
     const spot = moveOnto(target, element);
     if (!isLeft) {
       return describe(rightClickAt(spot));
     }
     const first = clickAt(spot, expectedTargetUrl, 1);
-    return describe(await clickAgain(spot, expectedTargetUrl, first, count));
-  });
+    const { note, clicked, isAllowed } = await clickAgain(
+      spot,
+      expectedTargetUrl,
+      first,
+      count
+    );
+    return {
+      ...describe(note),
+      newTab:
+        clicked && isAllowed && expectedTargetUrl !== undefined
+          ? findNewTab(pathOf(clicked), expectedTargetUrl, modifiers)
+          : undefined,
+    };
+  };
+  return withModifiers(modifiers, () => withPointerCapture(act));
+}
+
+// Firefox follows a link for a click made by a script, but in the same tab only
+function findNewTab(
+  path: Element[],
+  url: string,
+  modifiers: Modifier[]
+): NewTab | undefined {
+  const link = path.find(isLink);
+  if (!link || modifiers.includes("alt")) {
+    return undefined;
+  }
+  const isBackground = modifiers.includes("ctrl") || modifiers.includes("meta");
+  const target =
+    link.getAttribute("target") ??
+    document.querySelector("base[target]")?.getAttribute("target");
+  return isBackground ||
+    modifiers.includes("shift") ||
+    target?.toLowerCase() === "_blank"
+    ? { url, isBackground }
+    : undefined;
 }
 
 export function hover({ target }: { target: MouseTarget }): ActionResult {
@@ -161,17 +203,19 @@ async function clickAgain(
   expectedUrl: string | undefined,
   first: Click,
   count: number
-): Promise<string | undefined> {
+): Promise<Click> {
   let last = first;
   for (let detail = 2; detail <= count && last.clicked; detail++) {
     const { isAllowed, note } = last;
-    const stop = (reason: string) =>
-      [
+    const stop = (reason: string) => ({
+      ...last,
+      note: [
         note,
         `There ${detail === 2 ? "was only one click" : "were only two clicks"}: ${reason}`,
       ]
         .filter(Boolean)
-        .join(" ");
+        .join(" "),
+    });
     if (expectedUrl !== undefined && isAllowed) {
       return stop("that element loads a page, or sends a form.");
     }
@@ -194,7 +238,7 @@ async function clickAgain(
       send(last.clicked, createMouseEvent("dblclick", spot, { detail }));
     }
   }
-  return last.note;
+  return last;
 }
 
 // "contextmenu" comes with the press on Linux and macOS, with the release on Windows

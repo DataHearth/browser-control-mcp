@@ -89,6 +89,7 @@ export interface ReadPageServerMessage extends ServerMessageBase {
   cmd: "read-page";
   tabId: number;
   filter: "interactive" | "all";
+  // That of a frame gives the page that it holds
   ref?: string;
   // In characters of the tree
   offset?: number;
@@ -114,6 +115,14 @@ export interface ClickElementServerMessage extends ServerMessageBase {
   button: "left" | "right";
   // 2 and 3 for the left button only
   count: 1 | 2 | 3;
+}
+
+// Not an option of "click-element": an extension that does not know it yet would make a plain
+// click, which follows a link in the same tab
+export interface ClickWithModifiersServerMessage
+  extends Omit<ClickElementServerMessage, "cmd"> {
+  cmd: "click-with-modifiers";
+  modifiers: ("ctrl" | "shift" | "alt" | "meta")[];
 }
 
 export interface HoverElementServerMessage extends ServerMessageBase {
@@ -263,6 +272,7 @@ export type ServerMessage =
   | ReadPageServerMessage
   | SearchPageServerMessage
   | ClickElementServerMessage
+  | ClickWithModifiersServerMessage
   | HoverElementServerMessage
   | DragElementServerMessage
   | TypeTextServerMessage

@@ -125,6 +125,7 @@ export class MessageHandler {
         });
         break;
       case "click-element":
+      case "click-with-modifiers":
       case "hover-element":
       case "drag-element":
       case "type-text":

@@ -4,7 +4,7 @@
  *
  * Libraries put off a part of their work to a timer or to the next frame, hence the pauses.
  */
-import type { ActionResult, MouseTarget } from "./page-agent-types";
+import type { ActionResult, MouseTarget, Point } from "./page-agent-types";
 import { withoutAttribute } from "./page-hover";
 import {
   createMouseInit,
@@ -13,7 +13,6 @@ import {
   type Located,
   locate,
   movePointer,
-  type Point,
   type Press,
   press,
   release,
@@ -76,7 +75,10 @@ export async function drag({
 /**
  * Finds both ends without scrolling in between, which would move the first one
  */
-function locateEnds(from: MouseTarget, to: MouseTarget): [Located, Located] {
+export function locateEnds(
+  from: MouseTarget,
+  to: MouseTarget
+): [Located, Located] {
   // What scrolling cannot change fails with its own message
   for (const target of [from, to]) {
     if ("ref" in target) {

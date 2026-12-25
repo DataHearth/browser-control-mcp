@@ -107,6 +107,8 @@ const mockBrowser = {
     getURL: jest.fn(),
     getManifest: jest.fn().mockReturnValue({}),
     openOptionsPage: jest.fn(),
+    // For the page of a tab, the only one of a test
+    getFrameId: jest.fn((_target: unknown) => 0),
   },
 };
 

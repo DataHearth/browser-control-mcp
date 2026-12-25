@@ -3,7 +3,12 @@
  * following a link for Enter: the other effects of the keyboard are done here, unless the page
  * prevented the event.
  */
-import type { ActionResult, KeyPress, TargetInfo } from "./page-agent-types";
+import type {
+  ActionResult,
+  KeyPress,
+  Modifier,
+  TargetInfo,
+} from "./page-agent-types";
 import {
   checkDeletion,
   deleteText,
@@ -14,6 +19,7 @@ import {
 import { clickByKey } from "./page-click";
 import { checkNotSecret, checkWritable, FORMATS } from "./page-fields";
 import { moveFocus, radioGroupOf } from "./page-focus-order";
+import { watchPopups } from "./page-popups";
 import { scrollByKey } from "./page-scroll";
 import {
   checkActivation,
@@ -42,8 +48,6 @@ import {
   referenceOf,
   tagOf,
 } from "./page-tree";
-
-type Modifier = KeyPress["modifiers"][number];
 
 interface Key {
   // Its name for the tool, or its character
@@ -296,6 +300,7 @@ export async function pressKey({
   }
 
   const notes: string[] = [];
+  watchPopups();
   keyboard.holdModifiers();
   try {
     for (let count = 1; ; count++) {

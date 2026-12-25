@@ -3,6 +3,7 @@ import type {
   ActionDoneExtensionMessage,
   CheckUploadServerMessage,
   ClickElementServerMessage,
+  ClickWithModifiersServerMessage,
   DragElementServerMessage,
   ExtensionMessage,
   BrowserTab,
@@ -97,6 +98,7 @@ interface ExtensionRequestResolver<T extends ExtensionMessage["resource"]> {
 
 type ActionServerMessage =
   | ClickElementServerMessage
+  | ClickWithModifiersServerMessage
   | HoverElementServerMessage
   | DragElementServerMessage
   | TypeTextServerMessage

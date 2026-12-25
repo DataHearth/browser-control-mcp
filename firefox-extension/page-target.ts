@@ -39,6 +39,9 @@ export function getElement(ref: string | undefined): Element {
   return resolveReference(ref);
 }
 
+export const isFrame = (element: Element): boolean =>
+  FRAME_TAGS.includes(tagOf(element));
+
 export const inputOf = (element: Element): HTMLInputElement | null =>
   tagOf(element) === "input" ? (element as HTMLInputElement) : null;
 
@@ -83,9 +86,9 @@ export function checkEnabled(element: Element, isOnlyFocused = false): void {
 
 export function checkUsable(element: Element, isOnlyFocused = false): void {
   checkEnabled(element, isOnlyFocused);
-  if (FRAME_TAGS.includes(tagOf(element))) {
+  if (isFrame(element)) {
     throw new Error(
-      "That element holds another page, which these tools cannot act on"
+      `That element holds another page. Read it first, with read-page-elements and this reference, then act on the references that it gives: ${lineOf(element)}`
     );
   }
   checkNotFileField(pathOf(element));

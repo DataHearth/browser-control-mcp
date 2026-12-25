@@ -102,13 +102,13 @@ export const AVAILABLE_TOOLS: ToolInfo[] = [
     id: "read-page-elements",
     name: "Read Page Elements",
     description:
-      "Allows the MCP server to read the structure of web pages: headings, links, buttons and form fields with their values. The values of fields that a page marks as passwords, one-time codes or payment details are hidden",
+      "Allows the MCP server to read the structure of web pages: headings, links, buttons and form fields with their values. The page inside an iframe is read when its own site is granted too. The values of fields that a page marks as passwords, one-time codes or payment details are hidden",
     enabledByDefault: true,
   },
   {
     id: "click-page-element",
     name: "Click Page Element",
-    description: `Allows the MCP server to click, double-click, triple-click and right-click links, buttons and any other point of web pages, which can send forms. ${PAGE_ACTION_SCOPE}`,
+    description: `Allows the MCP server to click, double-click, triple-click and right-click links, buttons and any other point of web pages, which can send forms and open tabs. ${PAGE_ACTION_SCOPE}`,
     enabledByDefault: false,
     actsOnPages: true,
   },
@@ -202,6 +202,7 @@ export const COMMAND_TO_TOOL_ID: Record<ServerMessageRequest["cmd"], string> = {
   "read-page": "read-page-elements",
   "search-page": "read-page-elements",
   "click-element": "click-page-element",
+  "click-with-modifiers": "click-page-element",
   "hover-element": "hover-page-element",
   "drag-element": "drag-page-element",
   "type-text": "type-in-page-element",

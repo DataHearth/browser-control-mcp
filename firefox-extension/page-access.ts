@@ -78,12 +78,29 @@ async function checkForUrlPermission(
     if (isErrorPage(await waitForIcon(tabId))) {
       throw createErrorPageError(tabId);
     }
-    await openPermissionDialog(url);
-    throw new Error(
-      `The user has not yet granted permission to access "${getSite(
-        url
-      )}". A dialog is now being opened to request permission. If the user grants permission, you can try the request again.`
-    );
+    await askForAccess(url);
+  }
+}
+
+async function askForAccess(url: string): Promise<never> {
+  await openPermissionDialog(url);
+  throw new Error(
+    `The user has not yet granted permission to access "${getSite(
+      url
+    )}". A dialog is now being opened to request permission. If the user grants permission, you can try the request again.`
+  );
+}
+
+/**
+ * Checks that the content of a site may be read, wherever it shows
+ */
+export async function checkSiteAccess(url: string): Promise<void> {
+  if (await isDomainInDenyList(url)) {
+    throw new Error("The domain of that frame is in the deny list");
+  }
+  const origins = [getHostPattern(url)];
+  if (!(await browser.permissions.contains({ origins }))) {
+    await askForAccess(url);
   }
 }
 

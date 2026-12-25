@@ -6,27 +6,33 @@
  * nor do form fields named after a property, as in <input name="attributes">.
  */
 import type {
+  ElementOptions,
+  ElementState,
+  MouseTarget,
   PageAgent,
   PageAgentResult,
   PageSnapshot,
   ReadPageOptions,
+  TargetInfo,
 } from "./page-agent-types";
 import { click, hover, inspectClick } from "./page-click";
-import { drag } from "./page-drag";
+import { drag, locateEnds } from "./page-drag";
 import { selectOptions, typeText } from "./page-fields";
+import { findFrame, findParent, placeFrame } from "./page-frame";
 import { inspectKey, pressKey } from "./page-keys";
 import { ATTRIBUTE } from "./page-hover";
-import { followPage } from "./page-mouse";
+import { followPage, locate } from "./page-mouse";
+import { takeBlockedPopup } from "./page-popups";
 import { scroll } from "./page-scroll";
 import { getElement, watchDeparture } from "./page-target";
 import {
+  checkShown,
   clip,
   collapseSpaces,
   createSearch,
-  isHiddenByAncestor,
   lineOf,
   MAX_TITLE_LENGTH,
-  renderingOf,
+  referenceOf,
   resolveReference,
   startReading,
   TreeWriter,
@@ -47,14 +53,7 @@ function readPage(options: ReadPageOptions): PageSnapshot {
   );
   if (options.ref !== undefined) {
     const element = resolveReference(options.ref);
-    if (
-      isHiddenByAncestor(element) ||
-      ["clipped", "skipped"].includes(renderingOf(element))
-    ) {
-      throw new Error(
-        "That element is no longer visible. Read the page again."
-      );
-    }
+    checkShown(element);
     writer.write(element, true);
   } else {
     const root = document.documentElement;
@@ -82,6 +81,29 @@ function readPage(options: ReadPageOptions): PageSnapshot {
   };
 }
 
+function inspectPointed({
+  pointedTargets: [first, second],
+}: {
+  pointedTargets: MouseTarget[];
+}): TargetInfo {
+  const spots = second ? locateEnds(first, second) : [locate(first)];
+  const [{ element }] = spots;
+  return {
+    ref: referenceOf(element),
+    element: lineOf(element),
+    points: spots.map(({ x, y }) => ({ x, y })),
+  };
+}
+
+function describeElement({ ref }: ElementOptions): ElementState {
+  const blockedPopup = takeBlockedPopup();
+  try {
+    return { element: lineOf(getElement(ref)), blockedPopup };
+  } catch {
+    return { blockedPopup };
+  }
+}
+
 interface Origin {
   expectedOrigin: string;
 }
@@ -89,7 +111,7 @@ interface Origin {
 // What every call starts with: the tab may have gone to another site since the extension checked
 // the user's permission.
 function start({ expectedOrigin }: Origin): void {
-  if (location.origin !== expectedOrigin) {
+  if (pageOrigin() !== expectedOrigin) {
     throw new Error(
       "The tab went to another site in the meantime, so nothing was done. Check the tab's URL, then try again."
     );
@@ -97,6 +119,11 @@ function start({ expectedOrigin }: Origin): void {
   startReading();
   followPage();
 }
+
+// A frame without an address is a page of the site that made it. A sandboxed one belongs to no
+// site for its scripts, but its address still tells who wrote it.
+const pageOrigin = (): string =>
+  /^https?:$/.test(location.protocol) ? location.origin : self.origin;
 
 const createFailure = (error: unknown): PageAgentResult<never> => ({
   ok: false,
@@ -146,9 +173,17 @@ if (!Object.hasOwn(globalThis, GLOBAL_NAME)) {
     // Tells hover-styles.ts whether the tab still shows this document
     hoverAttribute: ATTRIBUTE,
     readPage: asMethod(readPage),
-    inspectTarget: asMethod((options) =>
-      "press" in options ? inspectKey(options) : inspectClick(options)
-    ),
+    findFrame: asMethod(findFrame),
+    findParent: asMethod(findParent),
+    placeFrame: asMethod(placeFrame),
+    inspectTarget: asMethod((options) => {
+      if ("press" in options) {
+        return inspectKey(options);
+      }
+      return "pointedTargets" in options
+        ? inspectPointed(options)
+        : inspectClick(options);
+    }),
     click: asLongMethod(click),
     hover: asMethod(hover),
     drag: asLongMethod(drag),
@@ -157,9 +192,7 @@ if (!Object.hasOwn(globalThis, GLOBAL_NAME)) {
     pressKey: asLongMethod(pressKey),
     checkUpload: asMethod(checkUpload),
     upload: asLongMethod(upload),
-    describeElement: asMethod(({ ref }) => ({
-      element: lineOf(getElement(ref)),
-    })),
+    describeElement: asMethod(describeElement),
     scroll: asMethod(scroll),
   };
   Object.defineProperty(globalThis, GLOBAL_NAME, { value: agent });

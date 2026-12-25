@@ -1,5 +1,7 @@
+import { mockBrowser } from "./setup";
 import type {
   KeyPress,
+  Modifier,
   MouseButton,
   MouseTarget,
   PageAgent,
@@ -188,11 +190,12 @@ const errorOf = (result: PageAgentResult<unknown>): string | undefined =>
 interface ClickOptions {
   button?: MouseButton;
   count?: 1 | 2 | 3;
+  modifiers?: Modifier[];
 }
 // As the extension does: what is found first must be what gets the click
 const clickOn = async (
   target: MouseTarget,
-  { button = "left", count = 1 }: ClickOptions = {},
+  { button = "left", count = 1, modifiers = [] }: ClickOptions = {},
   // What the page does in between
   change = () => {}
 ) => {
@@ -205,6 +208,7 @@ const clickOn = async (
   return agent().click({
     ...options,
     count,
+    modifiers,
     expectedRef: found.value.ref,
     expectedTargetUrl: found.value.targetUrl,
   });
@@ -283,9 +287,13 @@ describe("actions of the page agent", () => {
     const press = pressOf("Enter");
     const file = { name: "a", type: "", lastModified: 0, data: "" };
     const options = { target: { ref }, button: "left" } as const;
+    const click = { ...options, count: 1, modifiers: [] } as const;
     for (const answer of [
       agent().inspectTarget({ ...other, ...options }),
-      agent().click({ ...other, ...options, count: 1, expectedRef: ref }),
+      agent().click({ ...other, ...click, modifiers: [], expectedRef: ref }),
+      agent().findFrame({ ...other, ref }),
+      agent().findParent(other),
+      agent().placeFrame({ ...other, frameId: 0, points: [] }),
       agent().hover({ ...other, target: { ref } }),
       agent().drag({ ...other, from: { ref }, to: { ref } }),
       agent().pressKey({ ...other, ref, press, allowSecretFields: false }),
@@ -300,7 +308,12 @@ describe("actions of the page agent", () => {
 
   it("should refuse an unknown or missing reference", async () => {
     expect(errorOf(await clickOn({ ref: "abc-1" }))).toMatch(/Stale reference/);
-    expect(errorOf(agent().describeElement({ expectedOrigin }))).toMatch(
+    const typing = {
+      text: "",
+      mode: "append",
+      allowSecretFields: false,
+    } as const;
+    expect(errorOf(agent().typeText({ expectedOrigin, ...typing }))).toMatch(
       /missing/
     );
   });
@@ -463,7 +476,7 @@ describe("actions of the page agent", () => {
         const options = { expectedOrigin, expectedTargetUrl };
         const click = agent().click({
           ...{ ...options, target: { ref }, expectedRef: ref },
-          ...{ button: "left", count: 1 },
+          ...{ button: "left", count: 1, modifiers: [] },
         });
         expect(errorOf(await click)).toMatch(/changed where/);
         const press = agent().pressKey({
@@ -970,6 +983,60 @@ describe("actions of the page agent", () => {
       ...["pointerout@a", "pointerover@b", "pointermove@b"],
       ...["mouseleave@a", "mouseenter@b", "mousemove@b"],
     ]);
+  });
+
+  describe("with modifiers", () => {
+    it("should tell the page, for that click only", async () => {
+      document.body.innerHTML = `<button>x</button>`;
+      const seen: string[] = [];
+      for (const type of ["pointerdown", "mousedown", "mouseup", "click"]) {
+        get("button").addEventListener(type, (event) => {
+          const { ctrlKey, shiftKey, altKey, metaKey } = event as MouseEvent;
+          seen.push([type, ctrlKey, shiftKey, altKey, metaKey].join());
+        });
+      }
+      await click("button", { modifiers: ["ctrl", "alt"] });
+      expect(seen).toEqual([
+        "pointerdown,true,false,true,false",
+        "mousedown,true,false,true,false",
+        "mouseup,true,false,true,false",
+        "click,true,false,true,false",
+      ]);
+      seen.length = 0;
+      await click("button");
+      expect(seen.join()).not.toContain("true");
+    });
+
+    it.each<[string, Modifier[], boolean | undefined]>([
+      [`<a href="https://a.test/">x</a>`, [], undefined],
+      [`<a href="https://a.test/">x</a>`, ["ctrl"], true],
+      [`<a href="https://a.test/">x</a>`, ["meta"], true],
+      [`<a href="https://a.test/">x</a>`, ["shift"], false],
+      [`<a href="https://a.test/">x</a>`, ["alt"], undefined],
+      [`<a href="https://a.test/">x</a>`, ["ctrl", "alt"], undefined],
+      [`<a href="https://a.test/" target="_BLANK">x</a>`, [], false],
+      [`<a href="https://a.test/" target="_top">x</a>`, [], undefined],
+      [`<base target="_blank"><a href="https://a.test/">x</a>`, [], false],
+      [`<a href="https://a.test/" data-taken>x</a>`, ["ctrl"], undefined],
+      [`<a href="#here" target="_blank">x</a>`, [], undefined],
+    ])(
+      "should tell the tab that %s opens with %j",
+      async (html, modifiers, isBackground) => {
+        document.body.innerHTML = html;
+        get("a").addEventListener("click", (event) => {
+          // jsdom does not navigate
+          if (get("a").hasAttribute("data-taken")) {
+            event.preventDefault();
+          }
+        });
+        const { newTab } = valueOf(await click("a", { modifiers }));
+        expect(newTab).toEqual(
+          isBackground === undefined
+            ? undefined
+            : { url: "https://a.test/", isBackground }
+        );
+      }
+    );
   });
 
   describe("the styles of :hover", () => {
@@ -2233,7 +2300,77 @@ describe("actions of the page agent", () => {
       agent().describeElement({ expectedOrigin, ref });
     expect(valueOf(describeAgain()).element).toMatch(/expanded$/);
     button.remove();
-    expect(errorOf(describeAgain())).toMatch(/Stale reference/);
+    expect(valueOf(describeAgain())).toEqual({});
+  });
+
+  describe("frames", () => {
+    const { getFrameId } = mockBrowser.runtime;
+    const FRAME_ID = 40;
+    const isInner = (target: unknown) =>
+      target instanceof Element && target.id === "frame";
+
+    beforeEach(() => {
+      document.body.innerHTML = `<iframe id="frame" src="https://pay.test/a"></iframe><h2 id="title">x</h2>`;
+      // Shown at half its size
+      Object.defineProperties(get("#frame"), {
+        offsetWidth: { value: 2 * LINE_HEIGHT },
+        offsetHeight: { value: 2 * LINE_HEIGHT },
+        clientLeft: { value: 1 },
+        clientTop: { value: 1 },
+      });
+      getFrameId.mockImplementation((target) =>
+        isInner(target) ? FRAME_ID : 0
+      );
+    });
+    afterEach(() => {
+      getFrameId.mockImplementation(() => 0);
+    });
+
+    const find = (selector: string) => agent().findFrame(target(selector));
+    const place = (...points: { x: number; y: number }[]) =>
+      agent().placeFrame({ expectedOrigin, frameId: FRAME_ID, points });
+
+    it("should find what an element holds", () => {
+      const found = { frameId: FRAME_ID, url: "https://pay.test/a" };
+      expect(valueOf(find("#frame"))).toEqual(found);
+      get("#frame").setAttribute("srcdoc", "x");
+      expect(valueOf(find("#frame"))).toEqual({ frameId: FRAME_ID });
+      expect(valueOf(find("#title"))).toBeUndefined();
+    });
+
+    it("should not act on them from the outside, but say how to", async () => {
+      expect(errorOf(await click("#frame"))).toMatch(
+        /holds another page.*read-page-elements.*\[ref=/
+      );
+    });
+
+    it("should place their points in the page", () => {
+      find("#frame");
+      const frame = get<HTMLElement>("#frame");
+      const { top } = frame.getBoundingClientRect();
+      frame.style.padding = "3px";
+      expect(valueOf(place({ x: 2, y: 4 }))).toEqual({
+        points: [{ x: 3, y: top + 4 }],
+      });
+    });
+
+    it("should tell what stands in the way", () => {
+      find("#frame");
+      expect(valueOf(place({ x: 1, y: -500 }))).toMatchObject({
+        obstacle: expect.stringMatching(/out of the visible part/),
+      });
+      cover = get("#title");
+      expect(valueOf(place({ x: 1, y: 1 }))).toMatchObject({
+        obstacle: expect.stringMatching(/covered there/),
+      });
+      get("#frame").setAttribute("inert", "");
+      expect(errorOf(place())).toMatch(/inert/);
+      get("#frame").removeAttribute("inert");
+      get<HTMLElement>("#frame").style.display = "none";
+      expect(errorOf(place())).toMatch(/not visible/);
+      get("#frame").remove();
+      expect(errorOf(place())).toMatch(/no longer has that frame/);
+    });
   });
 
   describe("scrolling", () => {

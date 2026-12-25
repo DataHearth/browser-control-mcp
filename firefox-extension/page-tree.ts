@@ -303,6 +303,9 @@ const unicodeEscape = (codeUnit: number): string =>
 const documentToken = crypto
   .getRandomValues(new Uint32Array(1))[0]
   .toString(36);
+// Tells the background script where to find the element: see frameIdOf() in frames.ts
+const ownFrameId = browser.runtime.getFrameId(window);
+const frameSuffix = ownFrameId === 0 ? "" : `@${ownFrameId.toString(36)}`;
 const numberByElement = new WeakMap<Element, number>();
 const elementByNumber = new Map<number, WeakRef<Element>>();
 const collectedElements = new FinalizationRegistry<number>((number) =>
@@ -318,13 +321,14 @@ export function referenceOf(element: Element): string {
     elementByNumber.set(number, new WeakRef(element));
     collectedElements.register(element, number);
   }
-  return `${documentToken}-${number}`;
+  return `${documentToken}-${number}${frameSuffix}`;
 }
 
 export function resolveReference(ref: string): Element {
-  const [, token, number] = /^([a-z0-9]+)-([1-9]\d*)$/.exec(ref) ?? [];
+  const [, token, number, suffix] =
+    /^([a-z0-9]+)-([1-9]\d*)(|@[a-z0-9]+)$/.exec(ref) ?? [];
   const element =
-    token === documentToken
+    token === documentToken && suffix === frameSuffix
       ? elementByNumber.get(Number(number))?.deref()
       : undefined;
   if (!element || !element.isConnected || element.ownerDocument !== document) {
@@ -1433,6 +1437,15 @@ export const isHiddenByAncestor = (element: Element): boolean =>
       node.getAttribute("aria-hidden") === "true" ||
       getComputedStyle(node).display === "none"
   );
+
+export function checkShown(element: Element): void {
+  if (
+    isHiddenByAncestor(element) ||
+    ["clipped", "skipped"].includes(renderingOf(element))
+  ) {
+    throw new Error("That element is no longer visible. Read the page again.");
+  }
+}
 
 /**
  * Starts the count of what the checks of one call to the agent may cost

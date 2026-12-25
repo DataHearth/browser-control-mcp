@@ -2,6 +2,7 @@
  * Copies to a page the rules for :hover of its style sheets that come from other sites. Firefox
  * does not let the page agent read them, but an extension may load them again.
  */
+import { executeScript, type PageFrame } from "./agent-calls";
 import { splitForCopy } from "./hover-selectors";
 import type { UnreadSheet, UnreadStyles } from "./page-agent-types";
 import { checkUrlToLoad, getHostPattern } from "./url-policy";
@@ -16,11 +17,14 @@ interface Copy {
   isWhole: boolean;
 }
 
-// What the page of each tab already has. A document has its own attribute.
-const copiesByTab = new Map<
-  number,
-  { attribute: string; isWhole: Map<string, boolean> }
->();
+interface Copies {
+  attribute: string;
+  isWhole: Map<string, boolean>;
+}
+
+// What the page of each tab, and of each of its frames, already has. A document has its own
+// attribute.
+const copiesByTab = new Map<number, Map<number, Copies>>();
 
 export function forgetHoverStyles(tabId: number): void {
   copiesByTab.delete(tabId);
@@ -31,13 +35,16 @@ export function forgetHoverStyles(tabId: number): void {
  * @returns A Promise that resolves with the hosts of those that could not be read
  */
 export async function copyHoverStyles(
-  tabId: number,
+  frame: PageFrame,
   { attribute, sheets }: UnreadStyles
 ): Promise<string[]> {
-  let known = copiesByTab.get(tabId);
+  const { tabId, frameId } = frame;
+  const copiesByFrame = copiesByTab.get(tabId) ?? new Map<number, Copies>();
+  copiesByTab.set(tabId, copiesByFrame);
+  let known = copiesByFrame.get(frameId);
   if (known?.attribute !== attribute) {
     known = { attribute, isWhole: new Map() };
-    copiesByTab.set(tabId, known);
+    copiesByFrame.set(frameId, known);
   }
   const { isWhole } = known;
   const copies = await Promise.all(
@@ -47,15 +54,16 @@ export async function copyHoverStyles(
   );
   // Together, so that the last sheet of the page still wins
   const code = copies.map(({ code }) => code).join("");
-  if (code && (await isShowing(tabId, attribute))) {
+  if (code && (await isShowing(frame, attribute))) {
     const details = {
       code,
       cssOrigin: "author",
       runAt: "document_start",
+      ...(frameId !== 0 && { frameId, matchAboutBlank: true }),
     } as const;
     await browser.tabs.insertCSS(tabId, details);
     // insertCSS takes a tab, not a document: another page may have come between the two
-    if (!(await isShowing(tabId, attribute))) {
+    if (!(await isShowing(frame, attribute))) {
       await browser.tabs.removeCSS(tabId, details);
     }
   }
@@ -65,10 +73,13 @@ export async function copyHoverStyles(
   return [...new Set(hosts)].filter((host) => host !== "");
 }
 
-// Whether a tab still shows the document that has this attribute
-async function isShowing(tabId: number, attribute: string): Promise<boolean> {
+// Whether a tab or a frame still shows the document that has this attribute
+async function isShowing(
+  frame: PageFrame,
+  attribute: string
+): Promise<boolean> {
   try {
-    const [found] = await browser.tabs.executeScript(tabId, {
+    const [found] = await executeScript(frame, {
       code: `typeof browserControlPageAgent === "undefined" ? "" : browserControlPageAgent.hoverAttribute`,
       runAt: "document_start",
     });

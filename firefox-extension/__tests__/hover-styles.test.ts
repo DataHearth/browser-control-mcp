@@ -3,6 +3,7 @@ import type { UnreadSheet } from "../page-agent-types";
 import { mockBrowser, setStorage } from "./setup";
 
 const TAB_ID = 7;
+const PAGE = { tabId: TAB_ID, frameId: 0 };
 const SHEET = "https://cdn.test/a.css";
 const { permissions, tabs } = mockBrowser;
 
@@ -11,7 +12,7 @@ const sheetOf = (
   { conditions = [] as string[], isInShadowRoot = false } = {}
 ): UnreadSheet => ({ url, conditions, isInShadowRoot });
 const copy = (...sheets: UnreadSheet[]) =>
-  copyHoverStyles(TAB_ID, { attribute: "x", sheets });
+  copyHoverStyles(PAGE, { attribute: "x", sheets });
 const inserted = () =>
   tabs.insertCSS.mock.calls
     .map(([, { code }]) => code.replace(/[\s;]+/g, " ").trim())
@@ -88,7 +89,7 @@ describe("the rules for :hover of other sites", () => {
     expect(tabs.insertCSS).toHaveBeenCalledTimes(1);
     const sheets = [sheetOf()];
     shown = ["other"];
-    await copyHoverStyles(TAB_ID, { attribute: "other", sheets });
+    await copyHoverStyles(PAGE, { attribute: "other", sheets });
     expect(tabs.insertCSS).toHaveBeenCalledTimes(2);
   });
 

@@ -40,10 +40,12 @@ export type MouseTarget = { ref: string } | { x: number; y: number };
 
 export type MouseButton = "left" | "right";
 
+export type Modifier = "ctrl" | "shift" | "alt" | "meta";
+
 export interface KeyPress {
   // A named key, or one printable character
   key: string;
-  modifiers: ("ctrl" | "shift" | "alt" | "meta")[];
+  modifiers: Modifier[];
   // From 1 to 100
   repeat: number;
 }
@@ -65,7 +67,24 @@ export interface TargetInfo {
   // What activating it would load. Missing for a button without a form, "javascript:" and a
   // hash of the same page.
   targetUrl?: string;
+  // Where the pointer would act
+  points?: Point[];
 }
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+// A frame that a page holds, as that page declares it
+export interface FrameInfo {
+  frameId: number;
+  // Not always the one that it shows now
+  url?: string;
+}
+
+// Where points of a frame are in the page that holds it
+export type FramePlace = { points: Point[] } | { obstacle: string };
 
 // A style sheet whose rules Firefox does not give to scripts: it comes from another site
 export interface UnreadSheet {
@@ -90,6 +109,20 @@ export interface ActionResult {
   note?: string;
   // After an action of the mouse
   unreadStyles?: UnreadStyles;
+  newTab?: NewTab;
+}
+
+// What a real click would have opened, but not one made here
+export interface NewTab {
+  url: string;
+  isBackground: boolean;
+}
+
+export interface ElementState {
+  // Missing when the element is no longer in the page
+  element?: string;
+  // What Firefox kept the page from opening since the action
+  blockedPopup?: string;
 }
 
 // Of the page, or of the container that was scrolled, then with its line
@@ -111,10 +144,23 @@ export type PageAgentResult<T> =
 // has four.
 export interface PageAgent {
   readPage(options: ReadPageOptions): PageAgentResult<PageSnapshot>;
-  // For a click, or for that key
+  // Nothing for an element that is not a frame
+  findFrame(options: ElementOptions): PageAgentResult<FrameInfo | undefined>;
+  // The page that holds this one, 0 for the page of the tab
+  findParent(options: {
+    expectedOrigin: string;
+  }): PageAgentResult<{ frameId: number }>;
+  // Whether the user could act there, in a frame that findFrame() gave
+  placeFrame(options: {
+    expectedOrigin: string;
+    frameId: number;
+    points: Point[];
+  }): PageAgentResult<FramePlace>;
+  // For a click, for the pointer alone, or for that key
   inspectTarget(
     options: { expectedOrigin: string } & (
       | { target: MouseTarget; button: MouseButton }
+      | { pointedTargets: MouseTarget[] }
       | { ref?: string; press: KeyPress }
     )
   ): PageAgentResult<TargetInfo>;
@@ -125,6 +171,7 @@ export interface PageAgent {
     button: MouseButton;
     // 2 and 3 for the left button only
     count: 1 | 2 | 3;
+    modifiers: Modifier[];
     expectedRef: string;
     expectedTargetUrl?: string;
   }): Promise<PageAgentResult<ActionResult>>;
@@ -171,10 +218,8 @@ export interface PageAgent {
     ref: string;
     files: UploadedFile[];
   }): Promise<PageAgentResult<ActionResult>>;
-  // Without any effect. An error when the element is no longer in the page.
-  describeElement(
-    options: ElementOptions
-  ): PageAgentResult<Pick<ActionResult, "element">>;
+  // Without any effect on the page
+  describeElement(options: ElementOptions): PageAgentResult<ElementState>;
   scroll(
     options: ElementOptions & {
       direction?: "up" | "down" | "left" | "right";

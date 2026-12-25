@@ -192,7 +192,9 @@ beforeEach(() => {
     pressKey: jest.fn((_) => ok({ element: "button" })),
     checkUpload: jest.fn((_) => ok({ ref: "a-1", element: "file" })),
     upload: jest.fn((_) => ok({ element: "file filled" })),
-    describeElement: jest.fn((_) => ({ ok: false, error: "Stale" })),
+    describeElement: jest.fn((_) => ok({})),
+    findParent: jest.fn((_) => ok({ frameId: 0 })),
+    placeFrame: jest.fn((_) => ok({ points: [] })),
     scroll: jest.fn((_) =>
       ok({ scrollX: 0, scrollY: 5, maxScrollX: 0, maxScrollY: 9 })
     ),
@@ -378,6 +380,7 @@ describe("the target of an activation", () => {
         target,
         button,
         count,
+        modifiers: [],
         expectedRef: "b-2",
       });
     }
@@ -653,6 +656,232 @@ describe("tabs opened during an action", () => {
     await sendAndWait(click);
     openFrom(TAB_ID, 20, "https://example.com/");
     expect(isOwnTab(20)).toBe(false);
+  });
+});
+
+describe("a tab that Firefox did not let the page open", () => {
+  const newTab = { url: "https://other.test/a", isBackground: true };
+
+  beforeEach(() => {
+    tabs.create.mockResolvedValue({ id: 30 });
+    agent.click.mockReturnValue(ok({ ref: "a-1", element: "link", newTab }));
+    agent.inspectTarget.mockReturnValue(
+      ok({ ref: "b-2", element: "link", targetUrl: newTab.url })
+    );
+  });
+
+  it("is opened next to it, and is an own tab", async () => {
+    openTabs.get(TAB_ID)!.windowId = 3;
+    const done = await sendAndWait(click);
+    expect(tabs.create).toHaveBeenCalledWith({
+      url: "https://other.test/a",
+      active: false,
+      openerTabId: TAB_ID,
+      windowId: 3,
+    });
+    expect(done.openedTabs).toEqual([
+      { tabId: 30, url: "https://other.test/a", isDenied: false },
+    ]);
+    expect(done.unopenedUrl).toBeUndefined();
+    expect(isOwnTab(30)).toBe(true);
+    removeOwnTab(30);
+  });
+
+  it("is opened while the page still loads", async () => {
+    openTabs.get(TAB_ID)!.status = "loading";
+    const done = await sendAndWait(click);
+    expect(done.openedTabs).toHaveLength(1);
+    removeOwnTab(30);
+  });
+
+  it("is left to the assistant when a script asks for another site", async () => {
+    agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
+    const blockedPopup = "https://other.test/b";
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    const done = await sendAndWait(click);
+    expect(done.note).toMatch(/left to you/);
+    expect(done.unopenedUrl).toBe(blockedPopup);
+    expect(tabs.create).not.toHaveBeenCalled();
+  });
+
+  it("is not opened by an action that does not follow the pop-ups", async () => {
+    const blockedPopup = "https://example.com:8443/b";
+    agent.hover.mockReturnValue(ok({ ref: "a-1", element: "x" }));
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    await sendAndWait(hover);
+    expect(tabs.create).not.toHaveBeenCalled();
+  });
+
+  it("is opened for a script of the page too", async () => {
+    agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
+    const blockedPopup = "https://example.com:8443/b";
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    await sendAndWait(click);
+    expect(tabs.create).toHaveBeenCalledWith(
+      expect.objectContaining({ url: blockedPopup, active: true })
+    );
+    removeOwnTab(30);
+  });
+
+  it.each([
+    ["http://other.test/", /not done.*only https/],
+    ["https://denied.com/", /not done.*deny list/],
+    ["about:blank", /empty tab/],
+  ])("is not opened on %s", async (blockedPopup, note) => {
+    setStorage({ ...ENABLED, domainDenyList: ["denied.com"] });
+    agent.click.mockReturnValue(ok({ ref: "a-1", element: "button" }));
+    agent.describeElement.mockReturnValue(ok({ element: "x", blockedPopup }));
+    expect((await sendAndWait(click)).note).toMatch(note);
+    expect(tabs.create).not.toHaveBeenCalled();
+  });
+
+  it("is not opened twice, nor once the page went elsewhere", async () => {
+    agent.click.mockImplementationOnce(() => {
+      openFrom(undefined, 20, newTab.url);
+      return ok({ ref: "a-1", element: "link", newTab });
+    });
+    await sendAndWait(click);
+    agent.click.mockImplementationOnce(() => {
+      load("https://example.com:8443/next", "Next");
+      return ok({ ref: "a-1", element: "link", newTab });
+    });
+    await sendAndWait(click, 1000);
+    expect(tabs.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("in a frame", () => {
+  const SITE = "https://pay.test";
+  const FRAME_ID = 40;
+  const ref = `f-1@${FRAME_ID.toString(36)}`;
+  const inFrame = { ...click, target: { ref } };
+  // The scripts that ran, as "<frame> <method>"
+  let calls: string[];
+  let origin: string;
+
+  beforeEach(() => {
+    calls = [];
+    origin = SITE;
+    const run = tabs.executeScript.getMockImplementation()!;
+    tabs.executeScript.mockImplementation(async (tabId, details) => {
+      const { file, code = "", frameId = 0 } = details;
+      const method = /PageAgent\.(\w+)\(/.exec(code)?.[1];
+      calls.push(`${frameId} ${method ?? (file ? "inject" : "origin")}`);
+      return method || file ? run(tabId, details) : [origin];
+    });
+    agent.inspectTarget.mockReturnValue(
+      ok({ ref, element: "button", points: [{ x: 1, y: 2 }] })
+    );
+    agent.click.mockReturnValue(ok({ ref, element: "button" }));
+    agent.describeElement.mockReturnValue(ok({ element: "button done" }));
+  });
+
+  it("acts there, once the pages around it were checked", async () => {
+    const done = await sendAndWait(inFrame);
+    expect(done).toMatchObject({ element: "button done" });
+    expect(done.hasFrameMoved).toBeUndefined();
+    expect(calls).toEqual([
+      `${FRAME_ID} origin`,
+      `${FRAME_ID} inject`,
+      `${FRAME_ID} inspectTarget`,
+      `${FRAME_ID} findParent`,
+      "0 placeFrame",
+      `${FRAME_ID} click`,
+      `${FRAME_ID} describeElement`,
+    ]);
+    expect(agent.placeFrame).toHaveBeenCalledWith({
+      expectedOrigin: "https://example.com:8443",
+      frameId: FRAME_ID,
+      points: [{ x: 1, y: 2 }],
+    });
+    expect(agent.click).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedOrigin: SITE })
+    );
+  });
+
+  it.each([
+    ["hover-element", { ...hover, target: { ref } }],
+    ["drag-element", { ...drag, from: { ref }, to: { ref } }],
+    ["type-text", { ...type, ref }],
+    ["insert-text", { ...insert, ref }],
+    ["select-options", { ...select, ref }],
+    ["press-key", { ...press, ref }],
+    ["upload-files", { ...upload, ref }],
+  ] as [string, ServerMessage][])(
+    "does no %s when the frame is hidden",
+    async (_, request) => {
+      agent.placeFrame.mockReturnValue({ ok: false, error: "Hidden" });
+      await expect(sendAndWait(request)).rejects.toThrow("Hidden");
+      for (const method of [
+        "hover",
+        "drag",
+        "typeText",
+        "selectOptions",
+        "pressKey",
+        "upload",
+      ]) {
+        expect(agent[method]).not.toHaveBeenCalled();
+      }
+    }
+  );
+
+  it("scrolls once to what the pages around do not show", async () => {
+    const obstacle = ok({ obstacle: "Covered" });
+    agent.placeFrame.mockReturnValueOnce(obstacle);
+    await sendAndWait(inFrame, 700);
+    expect(agent.scroll).toHaveBeenCalledWith({ expectedOrigin: SITE, ref });
+    expect(agent.click).toHaveBeenCalledTimes(1);
+
+    agent.placeFrame.mockReturnValue(obstacle);
+    await expect(sendAndWait(inFrame, 700)).rejects.toThrow("Covered");
+    expect(agent.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("needs the access to the site of the frame", async () => {
+    permissions.contains.mockImplementation(
+      async ({ origins }) => origins[0] !== `${SITE}/*`
+    );
+    await expect(sendAndWait(inFrame)).rejects.toThrow(/not yet granted/);
+    permissions.contains.mockResolvedValue(true);
+    setStorage({ ...ENABLED, domainDenyList: ["pay.test"] });
+    await expect(sendAndWait(inFrame)).rejects.toThrow(/deny list/);
+    expect(new Set(calls)).toEqual(new Set([`${FRAME_ID} origin`]));
+  });
+
+  it("allows secret fields only when all of it is on this computer", async () => {
+    const isAllowed = async (request: ServerMessage) => {
+      await sendAndWait(request);
+      return agent.typeText.mock.lastCall![0].allowSecretFields;
+    };
+    const local = "http://localhost:3000";
+    origin = local;
+    expect(await isAllowed({ ...type, ref })).toBe(false);
+    openTabs.get(TAB_ID)!.url = `${local}/`;
+    expect(await isAllowed({ ...type, ref })).toBe(true);
+    origin = SITE;
+    expect(await isAllowed({ ...type, ref })).toBe(false);
+  });
+
+  it("tells that the frame went to another page", async () => {
+    const targetUrl = `${SITE}/next`;
+    agent.inspectTarget.mockReturnValue(ok({ ref, element: "a", targetUrl }));
+    // It takes some time to go
+    agent.describeElement
+      .mockReturnValueOnce(ok({ element: "a" }))
+      .mockReturnValueOnce(ok({ element: "a" }))
+      .mockReturnValue(null);
+    const done = await sendAndWait(inFrame, 1000);
+    expect(done.hasFrameMoved).toBe(true);
+    expect(done.unopenedUrl).toBeUndefined();
+  });
+
+  it("does not mix two frames", async () => {
+    for (const to of [{ ref: "b-2" }, { ref: "b-2@zz" }, { x: 1, y: 2 }]) {
+      await expect(sendAndWait({ ...drag, from: { ref }, to })).rejects.toThrow(
+        /same one/
+      );
+    }
+    expect(calls).toEqual([]);
   });
 });
 

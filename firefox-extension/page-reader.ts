@@ -2,12 +2,14 @@ import type {
   ReadPageServerMessage,
   SearchPageServerMessage,
 } from "@browser-control-mcp/common";
-import { checkTabAccess } from "./page-access";
-import type {
-  PageAgent,
-  PageSnapshot,
-  ReadPageOptions,
-} from "./page-agent-types";
+import { callPageAgent, getValue, injectPageAgent } from "./agent-calls";
+import {
+  checkFrameAccess,
+  frameIdOf,
+  type ReachedPage,
+  reachPage,
+} from "./frames";
+import type { PageSnapshot, ReadPageOptions } from "./page-agent-types";
 
 const MAX_TREE_LENGTH = 50_000;
 
@@ -16,14 +18,17 @@ const MAX_TREE_LENGTH = 50_000;
  */
 export async function readPage(
   request: ReadPageServerMessage | SearchPageServerMessage
-): Promise<PageSnapshot> {
+): Promise<PageSnapshot & { isFrame: boolean }> {
   const { tabId, filter, ref, offset } = request;
-  const url = await checkTabAccess(tabId);
+  const page = await reachPage({ tabId, frameId: frameIdOf([ref]) });
+  await injectPageAgent(page);
+  const inner = ref === undefined ? undefined : await openFrame(page, ref);
+  const target = inner ?? page;
   const options: ReadPageOptions = {
     // The tab may navigate from here on: the agent refuses to read another site
-    expectedOrigin: new URL(url).origin,
+    expectedOrigin: target.origin,
     filter,
-    ref,
+    ref: inner ? undefined : ref,
     ...(request.cmd === "search-page" && {
       text: request.text,
       role: request.role,
@@ -31,66 +36,28 @@ export async function readPage(
     offset,
     maxLength: MAX_TREE_LENGTH,
   };
+  const snapshot = getValue(
+    target,
+    await callPageAgent(target, "readPage", options)
+  );
+  return { ...snapshot, isFrame: target.frameId !== 0 };
+}
 
-  await injectPageAgent(tabId);
-  const result = await callPageAgent(tabId, "readPage", options);
-  // The page was replaced between the two calls, and the agent with it
-  if (!result) {
-    throw new Error(`Tab ${tabId} changed page during the reading: try again`);
+// The page in an element, if it is a frame
+async function openFrame(
+  page: ReachedPage,
+  ref: string
+): Promise<ReachedPage | undefined> {
+  const { tabId, origin: expectedOrigin } = page;
+  const found = getValue(
+    page,
+    await callPageAgent(page, "findFrame", { expectedOrigin, ref })
+  );
+  if (!found) {
+    return undefined;
   }
-  if (!result.ok) {
-    throw new Error(result.error);
-  }
-  return result.value;
-}
-
-export async function injectPageAgent(tabId: number): Promise<void> {
-  await executeScript(tabId, { file: "/dist/page-agent.js" });
-}
-
-/**
- * Calls the page agent, once it is injected
- * @param deadline The time after which the page must not run the call any more
- * @returns A Promise that resolves with null when the page did not run the call: another one
- * replaced it, or the deadline is over. It resolves with undefined when the result was lost
- */
-export async function callPageAgent<M extends keyof PageAgent>(
-  tabId: number,
-  method: M,
-  argument: Parameters<PageAgent[M]>[0],
-  deadline?: number
-): Promise<Awaited<ReturnType<PageAgent[M]>> | null | undefined> {
-  const code = createAgentCall(method, argument, deadline);
-  const [result] = await executeScript(tabId, { code });
-  return result;
-}
-
-async function executeScript(
-  tabId: number,
-  details: { file: string } | { code: string }
-): Promise<any[]> {
-  try {
-    return await browser.tabs.executeScript(tabId, details);
-  } catch (error) {
-    throw new Error(
-      `Firefox could not access the page of tab ${tabId}: ${
-        error instanceof Error ? error.message : String(error)
-      }. Its built-in pages, the PDF viewer and some protected sites are closed to extensions.`
-    );
-  }
-}
-
-/**
- * Creates the code of a call to the page agent. The argument only enters it as JSON, so that
- * no part of it can be read as code.
- */
-export function createAgentCall(
-  method: keyof PageAgent,
-  argument: object,
-  deadline = Infinity
-): string {
-  const json = JSON.stringify(argument)
-    .replaceAll("\u2028", "\\u2028")
-    .replaceAll("\u2029", "\\u2029");
-  return `typeof browserControlPageAgent === "undefined" || Date.now() > ${deadline} ? null : browserControlPageAgent.${method}(${json})`;
+  const frame = { tabId, frameId: found.frameId };
+  const origin = await checkFrameAccess(frame, found.url);
+  await injectPageAgent(frame);
+  return { ...frame, origin };
 }
