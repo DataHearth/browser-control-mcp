@@ -10,7 +10,11 @@ import {
   addAuditLogEntry,
   getToolNameById,
 } from "./extension-config";
-import { hasCaptureConsent, markTabAsAwaitingConsent } from "./capture-consent";
+import {
+  hasCaptureConsent,
+  markTabAsAwaitingConsent,
+  revokeCaptureConsent,
+} from "./capture-consent";
 import { getCaptureRect } from "./capture-region";
 import {
   readCapturedBody,
@@ -433,6 +437,7 @@ export class MessageHandler {
       } catch (error) {
         // The browser is the real enforcer of the activeTab grant, so it can still refuse
         // even when the tracked consent looks valid. The next click must then grant it again.
+        revokeCaptureConsent(tabId);
         await markTabAsAwaitingConsent(tab, "screenshot");
         throw new Error(
           `Firefox refused to capture tab ${tabId}: ${

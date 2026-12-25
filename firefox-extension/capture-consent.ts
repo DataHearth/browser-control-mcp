@@ -2,7 +2,7 @@
  * What the user allows on a tab with the toolbar button: screenshots, and debugging (its console
  * and its network requests). The two are separate: a click gives what was asked for on that tab,
  * and a screenshot when nothing was. The button shows it for as long as it holds, and another click
- * withdraws it.
+ * withdraws it. On the other tabs, it shows how many are allowed.
  *
  * Screenshots go through browser.tabs.captureVisibleTab(), which Firefox gates on either
  * the <all_urls> host permission or "activeTab". This extension deliberately uses activeTab:
@@ -27,6 +27,7 @@ const CAPTURE_BADGE_TEXT = "●";
 const CONSENT_BADGE_COLOR = "#2b8a3e";
 const REQUEST_BADGE_COLOR = "#e8590c";
 const CAPTURE_BADGE_COLOR = "#c92a2a";
+const COUNT_BADGE_COLOR = "#5c5f66";
 
 interface CaptureConsent {
   // URL of the document that it covers. activeTab does not survive a load, so another one means
@@ -50,6 +51,7 @@ const awaitedByTabId = new Map<number, AwaitedConsent>();
 // What the captures under way read, as the title of the button says it
 const capturedByTabId = new Map<number, string>();
 const markedTabIds = new Set<number>();
+let shownCount = 0;
 
 export function grantCaptureConsent(tabId: number, url?: string): void {
   consentByTabId.set(tabId, { url, hasStartedLoad: false });
@@ -184,12 +186,13 @@ export function followConsentNavigation(
   }
 }
 
-export function forgetConsents(tabId: number): void {
+export async function forgetConsents(tabId: number): Promise<void> {
   revokeCaptureConsent(tabId);
   revokeDebuggingConsent(tabId);
   awaitedByTabId.delete(tabId);
   capturedByTabId.delete(tabId);
   markedTabIds.delete(tabId);
+  await showCount();
 }
 
 /**
@@ -211,11 +214,13 @@ const describeUses = (screenshot: boolean, debugging: boolean): string =>
     .filter(Boolean)
     .join(", and to ");
 
-function getButton(tabId: number): {
+interface ButtonState {
   badge: string;
   color: string;
-  title?: string;
-} {
+  title: string;
+}
+
+function getButton(tabId: number): ButtonState | undefined {
   const awaited = awaitedByTabId.get(tabId)?.uses;
   if (awaited) {
     const uses = describeUses(
@@ -240,37 +245,71 @@ function getButton(tabId: number): {
     consentByTabId.has(tabId),
     debuggedOriginByTabId.has(tabId)
   );
-  return {
-    badge: uses && CONSENT_BADGE_TEXT,
-    color: CONSENT_BADGE_COLOR,
-    title: uses && `you allow the assistant to ${uses}. Click to withdraw this`,
-  };
+  if (uses) {
+    return {
+      badge: CONSENT_BADGE_TEXT,
+      color: CONSENT_BADGE_COLOR,
+      title: `you allow the assistant to ${uses}. Click to withdraw this`,
+    };
+  }
 }
 
 async function showButton(tabId: number): Promise<void> {
-  const { badge, color, title } = getButton(tabId);
-  if (badge) {
+  const state = getButton(tabId);
+  if (state) {
     markedTabIds.add(tabId);
   } else {
     markedTabIds.delete(tabId);
   }
-  await setBadge(tabId, badge, color);
-  await updateButton(() =>
-    browser.browserAction.setTitle({
-      title: title ? `Browser Control MCP: ${title}` : null,
-      tabId,
-    })
+  await setButton(state, tabId);
+  await showCount();
+}
+
+/**
+ * Tells on the tabs without a state of their own how many others are allowed: with an empty button
+ * there, what the user allowed looks withdrawn as soon as they switch tabs
+ */
+async function showCount(): Promise<void> {
+  const { size: count } = new Set([
+    ...consentByTabId.keys(),
+    ...debuggedOriginByTabId.keys(),
+  ]);
+  if (count === shownCount) {
+    return;
+  }
+  shownCount = count;
+  await setButton(
+    count > 0
+      ? {
+          badge: String(count),
+          color: COUNT_BADGE_COLOR,
+          title:
+            `allow a screenshot of this tab. You already allow the assistant on ` +
+            (count === 1 ? "another tab" : `${count} other tabs`),
+        }
+      : undefined
   );
 }
 
-async function setBadge(
-  tabId: number,
-  text: string,
-  color: string
-): Promise<void> {
+/**
+ * @param state Undefined to go back to the default: the count for a tab, the manifest without one.
+ * An empty text would hide the count.
+ * @param tabId Every tab without a state of its own when left out
+ */
+async function setButton(state?: ButtonState, tabId?: number): Promise<void> {
   await updateButton(async () => {
-    await browser.browserAction.setBadgeText({ text, tabId });
-    await browser.browserAction.setBadgeBackgroundColor({ color, tabId });
+    await browser.browserAction.setBadgeText({
+      text: state?.badge ?? null,
+      tabId,
+    });
+    await browser.browserAction.setBadgeBackgroundColor({
+      color: state?.color ?? null,
+      tabId,
+    });
+    await browser.browserAction.setTitle({
+      title: state ? `Browser Control MCP: ${state.title}` : null,
+      tabId,
+    });
   });
 }
 

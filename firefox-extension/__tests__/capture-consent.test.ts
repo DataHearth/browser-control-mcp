@@ -20,15 +20,24 @@ const consents = () => ({
   screenshot: hasCaptureConsent(7, tab.url),
   debugging: hasDebuggingConsent(7, ORIGIN),
 });
-const button = () => ({
-  badge: setBadgeText.mock.lastCall?.[0].text,
-  title: setTitle.mock.lastCall?.[0].title,
+// As Firefox does: what a tab has of its own, or else what every tab has
+const shownOn = (tabId: number, setter: jest.Mock, key: string) => {
+  const lastOf = (id?: number) =>
+    setter.mock.calls.filter(([details]) => details.tabId === id).pop()?.[0][
+      key
+    ];
+  return lastOf(tabId) ?? lastOf() ?? null;
+};
+const button = (tabId = 7) => ({
+  badge: shownOn(tabId, setBadgeText, "text"),
+  title: shownOn(tabId, setTitle, "title"),
 });
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.useFakeTimers();
+  await forgetConsents(7);
+  await forgetConsents(8);
   jest.clearAllMocks();
-  forgetConsents(7);
 });
 afterEach(() => jest.useRealTimers());
 
@@ -62,7 +71,7 @@ describe("a click on the toolbar button", () => {
 
     await click();
     expect(consents()).toEqual({ screenshot: false, debugging: false });
-    expect(button()).toEqual({ badge: "", title: null });
+    expect(button()).toEqual({ badge: null, title: null });
   });
 
   it("stops the captures under way, and allows nothing", async () => {
@@ -151,13 +160,53 @@ describe("the consent to screenshots", () => {
     changes.forEach((change) => followConsentNavigation(7, change));
     await restoreButton(7);
     expect(hasCaptureConsent(7)).toBe(false);
-    expect(button()).toEqual({ badge: "", title: null });
+    expect(button()).toEqual({ badge: null, title: null });
   });
 
   it("survives an answer without a page, such as a download", () => {
     followConsentNavigation(7, { status: "loading" });
     followConsentNavigation(7, { status: "complete" });
     expect(hasCaptureConsent(7, tab.url)).toBe(true);
+  });
+});
+
+describe("the button of the other tabs", () => {
+  const otherTab = { id: 8, url: "https://other.test/" } as browser.tabs.Tab;
+  const clickOther = () => handleButtonClick(otherTab, stopCaptures);
+
+  it("tells how many tabs are allowed, until none is", async () => {
+    await click();
+    expect(button().badge).toBe("✓");
+    expect(button(9).badge).toBe("1");
+    expect(button(9).title).toMatch(/allow a screenshot.* on another tab$/);
+
+    await clickOther();
+    expect(button(8).badge).toBe("✓");
+    expect(button(9).badge).toBe("2");
+    expect(button(9).title).toMatch(/ on 2 other tabs$/);
+
+    await click();
+    expect(button().badge).toBe("1");
+    await clickOther();
+    expect(button(9)).toEqual({ badge: null, title: null });
+  });
+
+  it("counts a tab with both consents once", async () => {
+    await markTabAsAwaitingConsent(tab, "debugging");
+    await markTabAsAwaitingConsent(tab, "screenshot");
+    expect(button(9).badge).toBe(null);
+    await click();
+    expect(button(9).badge).toBe("1");
+  });
+
+  it("forgets a tab that loads a page or closes", async () => {
+    await click();
+    await clickOther();
+    followConsentNavigation(7, { status: "loading", url: `${ORIGIN}/b` });
+    await restoreButton(7);
+    expect(button(9).badge).toBe("1");
+    await forgetConsents(8);
+    expect(button(9)).toEqual({ badge: null, title: null });
   });
 });
 
